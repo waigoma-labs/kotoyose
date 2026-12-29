@@ -1,6 +1,12 @@
 //! CLI の対話ログイン定義と、秘密を外部へ配信しないための境界処理。
+#[cfg(windows)]
+mod conpty;
+mod process;
 mod status;
+#[cfg(any(windows, test))]
+mod terminal_args;
 
+pub use process::LoginProcess;
 pub use status::{
     StatusCheck, StatusError, StatusMode, builtin_status, classify_status, status_check,
     supports_login_status, verification_status,

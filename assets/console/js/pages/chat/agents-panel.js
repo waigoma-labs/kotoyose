@@ -3,6 +3,7 @@
 // button to agents-toggle.js; this module only draws the list and tells its owner when an approval first appears.
 
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { chatHref } from "../executions/routes.js";
 import { agentRows, decisionHistory, launcherSummary, panelBadge, shouldAutoOpen, summaryFromPayload, wakeNotice } from "./agents-model.js";
 import { createStopControl, taskRow } from "./task-row.js";
@@ -18,7 +19,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
   const approvalCards = new Map();
   const stop = createStopControl({
     onStop: onCancelAgent,
-    fallbackError: "Could not stop agent",
+    fallbackError: t("Could not stop agent"),
     redraw: () => {
       lastRenderSignature = null;
       renderBody();
@@ -66,7 +67,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
       stop: row.canStop ? stop.button(row.taskId, row.label) : null,
       details: [
         row.tool ? el("div", { class: "chat-agent-tool small muted mono" }, row.tool) : null,
-        row.decisions?.length ? el("div", { class: "chat-agent-decisions", role: "group", "aria-label": "Recent approval decisions" },
+        row.decisions?.length ? el("div", { class: "chat-agent-decisions", role: "group", "aria-label": t("Recent approval decisions") },
           row.decisions.map((line) => el("p", {
             class: `hint chat-agent-decision is-${line.outcome}`,
             title: line.tool || null,
@@ -111,7 +112,7 @@ export function mountAgentsPanel({ onCancelAgent, onDecideApproval, onApprovalNe
       }, noticeText));
     }
     if (rows.length === 0) {
-      children.push(el("p", { class: "hint chat-agents-empty" }, "No background agents"));
+      children.push(el("p", { class: "hint chat-agents-empty" }, t("No background agents")));
     } else {
       children.push(el("ul", { class: "chat-agents-list" }, rows.map(buildAgentItem)));
     }

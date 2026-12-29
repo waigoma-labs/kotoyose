@@ -1,7 +1,9 @@
+import { t } from "../core/i18n.js";
+
 export const PROVIDER_NAME_TABLE = {
   claude: ["Claude Code", "Anthropic"],
   codex: ["Codex", "OpenAI"],
-  openai_compat: ["OpenAI-compatible API", "Any endpoint"],
+  openai_compat: [t("OpenAI-compatible API"), t("Any endpoint")],
   antigravity: ["Antigravity", "Google"],
   cursor: ["Cursor", ""],
   grok: ["Grok Build", "xAI"],
@@ -28,6 +30,6 @@ export function providerName(id, { displayName } = {}) {
   const key = canonicalProviderId(id);
   const [product, vendor] = Object.hasOwn(PROVIDER_NAME_TABLE, key)
     ? PROVIDER_NAME_TABLE[key]
-    : [displayName || id, "Custom"];
+    : [displayName || id, t("Custom")];
   return { product, vendor };
 }

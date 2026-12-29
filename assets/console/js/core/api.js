@@ -1,6 +1,7 @@
 // Thin wrapper over the existing admin API. Sends same-origin session cookies and CSRF header.
 
 import { rememberListPath, takeEarly } from "./early.js";
+import { t } from "./i18n.js";
 import { createPollReader } from "./poll-reader.js";
 import { keepsUnsaved } from "./unsaved.js";
 
@@ -10,6 +11,12 @@ keepsUnsaved(() => writing > 0);
 
 // Event views may render without a page context, so keep the most recently loaded catalog.
 let latestComponentCatalog = null;
+let hostSandbox = true;
+/** Whether this Host can sandbox work at all; a Windows Host cannot. Known once the session is read. */
+export const hostHasSandbox = () => hostSandbox;
+/** The choices without `isolated` when this Host has no sandbox. A saved one stays visible as a stale choice. */
+export const placementChoices = (choices, valueOf = (choice) => choice?.value ?? choice) =>
+  (hostSandbox ? choices : choices.filter((choice) => valueOf(choice) !== "isolated"));
 export const loadedComponentCatalog = () => latestComponentCatalog;
 
 export class ApiError extends Error {
@@ -48,7 +55,7 @@ function describeDetail(status, data) {
   if (data && data.error && typeof data.error.message === "string") {
     return data.error.message;
   }
-  return `Request failed (${status})`;
+  return t`Request failed (${status})`;
 }
 
 function redirectToLogin() {
@@ -78,11 +85,11 @@ async function sendFetch(method, path, { accept = "application/json", headers = 
     response = await ((method === "GET" && takeEarly(path)) || fetch(path, init));
   } catch (cause) {
     if (cause && cause.name === "AbortError") throw cause;
-    throw new ApiError(0, "Could not reach the server.");
+    throw new ApiError(0, t("Could not reach the server."));
   }
   if (response.status === 401) {
     if (redirectOnUnauthorized) redirectToLogin();
-    throw new ApiError(401, "Authentication required");
+    throw new ApiError(401, t("Authentication required"));
   }
   return response;
 }
@@ -152,13 +159,18 @@ const poll = createPollReader({
 });
 
 export const api = {
-  session: () => request("GET", "/admin/session"),
+  session: async () => {
+    const session = await request("GET", "/admin/session");
+    hostSandbox = session?.sandbox !== false;
+    return session;
+  },
   logout: () => request("POST", "/admin/logout"),
   reloadConfig: () => request("POST", "/admin/reload"),
   config: () => request("GET", "/admin/config"),
   tools: () => request("GET", "/admin/tools"),
   machine: () => request("GET", "/admin/machine"),
   setup: () => request("GET", "/admin/setup"),
+  installTool: (provider) => request("POST", `/admin/setup/${encodeSegment(provider)}/install`),
   hostUpdate: (options) => request("GET", "/admin/host-update", undefined, options),
   hostUpdateCheck: () => request("POST", "/admin/host-update/check"),
   hostUpdateDownload: () => request("POST", "/admin/host-update/download"),
@@ -178,6 +190,8 @@ export const api = {
   providerDeclarations: () => request("GET", "/admin/provider-declarations"),
   refreshAllConnections: ({ async: asyncMode = false } = {}) =>
     request("POST", asyncMode ? "/admin/connections/refresh?async=1" : "/admin/connections/refresh", {}),
+  /** Makes a folder on this machine, where `browse` may look. */
+  createFolder: (path) => request("POST", "/admin/browse", { path }),
   browse: (path) => request("GET", path ? `/admin/browse?path=${enc(path)}` : "/admin/browse"),
   skillLimits: () => request("GET", "/admin/settings/skill-limits"),
   saveSkillLimits: (limits) => request("PUT", "/admin/settings/skill-limits", limits),
@@ -189,6 +203,8 @@ export const api = {
   limitResumeSettings: () => request("GET", "/admin/settings/resume-after-limit"),
   saveLimitResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-limit", body),
   saveResumeSettings: (body) => request("PUT", "/admin/settings/resume-after-restart", body),
+  password: () => request("GET", "/admin/password"),
+  savePassword: (body) => request("PUT", "/admin/password", body),
   storageSettings: () => request("GET", "/admin/settings/storage"),
   /** `{ kind: "sqlite"|"postgres"|null, url, copy }`; null cancels the planned switch. */
   planStorage: (body) => request("PUT", "/admin/settings/storage", body),
@@ -294,7 +310,10 @@ export const api = {
   deleteSkillFile: (name, path) => request("DELETE", `/admin/library/skills/${enc(name)}/files/${encPath(path)}`),
   putClient: (name, body) => request("PUT", `/admin/clients/${enc(name)}`, body),
   deleteClient: (name) => request("DELETE", `/admin/clients/${enc(name)}`),
-  startConnectionLogin: (id) => request("POST", `/admin/connections/${enc(id)}/login`, {}),
+  /** `connection` is one that is not saved yet: the Host saves it once the sign-in works. */
+  startConnectionLogin: (id, connection = null) => request("POST", `/admin/connections/${enc(id)}/login`, connection ? { connection } : {}),
+  /** Whether a connection that is not saved yet works (`auth`); nothing is saved. */
+  checkConnection: (name, connection) => request("POST", `/admin/connections/${enc(name)}/check`, connection),
   pollConnectionLogin: (id, sessionId) => request("GET", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),
   submitConnectionLoginCode: (id, sessionId, code) => request("POST", `/admin/connections/${enc(id)}/login/${enc(sessionId)}/code`, { code }),
   cancelConnectionLogin: (id, sessionId) => request("DELETE", `/admin/connections/${enc(id)}/login/${enc(sessionId)}`),
@@ -306,6 +325,8 @@ export const api = {
   pushChildDeclarations: (name) => request("POST", `/admin/children/${enc(name)}/push-declarations`, {}),
   recreateChildAuto: (name) => request("POST", `/admin/children/${enc(name)}/auto/recreate`, {}),
   childEnrollmentDefaults: () => request("GET", "/admin/children/enrollment"),
+  /** Opens a port for children from the next start, where the Host keeps its settings in a file. */
+  enableChildListener: () => request("POST", "/admin/children/enrollment", {}),
   enrollChild: (name, address) => request("POST", "/admin/children/enroll", { name, ...(address ? { address } : {}) }),
   deleteChild: (name, { purge = false } = {}) => request("DELETE", `/admin/children/${enc(name)}${purge ? "?purge=1" : ""}`),
   collectChildSessions: (name, body) => request("POST", `/admin/children/${enc(name)}/collect`, body),

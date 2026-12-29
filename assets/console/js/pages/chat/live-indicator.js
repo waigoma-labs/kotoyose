@@ -2,13 +2,14 @@
 // so a long silent step (a slow command, a long think) does not look like a stalled turn.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { SEGMENT_TYPE, isWarningOnlySegment } from "./segments.js";
 
 export const LIVE_ACTIVITY = Object.freeze({
-  THINKING: "Thinking",
-  TOOLS: "Running tools",
-  WRITING: "Writing",
-  WAITING: "Waiting for you",
+  THINKING: t("Thinking"),
+  TOOLS: t("Running tools"),
+  WRITING: t("Writing"),
+  WAITING: t("Waiting for you"),
 });
 
 const SEGMENT_ACTIVITY = Object.freeze({

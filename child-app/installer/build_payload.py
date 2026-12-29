@@ -8,7 +8,8 @@ def main(stage: Path, *, linux: bool = False) -> None:
     root = Path(__file__).resolve().parents[2]
     version = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     names = ["kotoyose-child-app"] if linux else [
-        "kotoyose-child-app.exe", "kotoyose-child-background.exe",
+        # Setup extracts the programs of the chosen role.
+        "kotoyose-child-app.exe", "kotoyose-child-background.exe", "kotoyose-host.exe", "kotoyose-server.exe",
         # Optional component (Desktop app). The installer extracts them only when it is selected.
         "kotoyose-desktop.exe", "kotoyose-desktop-launcher.exe", "WebView2Loader.dll",
     ]

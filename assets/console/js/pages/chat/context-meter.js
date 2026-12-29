@@ -1,5 +1,6 @@
 // The composer's context pie: how full the model's context window is after the latest turn.
 import { svgEl, el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { computeContextOccupancy, contextOccupancyTone } from "./chat-metrics.js";
 
 const RADIUS = 8;
@@ -23,7 +24,7 @@ export function contextMeterModel(context) {
     percent,
     fraction: Math.max(0, Math.min(1, ratio)),
     tone,
-    label: `Context ${percent}% · ${compactTokens(tokens)} of ${compactTokens(window)} tokens`,
+    label: t`Context ${percent}% · ${compactTokens(tokens)} of ${compactTokens(window)} tokens`,
   };
 }
 

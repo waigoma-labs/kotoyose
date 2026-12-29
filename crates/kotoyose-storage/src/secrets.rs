@@ -211,6 +211,8 @@ impl SecretStore {
             })?)?;
             file.sync_all()?;
             std::fs::rename(&temporary, self.path()?)?;
+            // Windows では、フォルダをファイルとして開けない。
+            #[cfg(unix)]
             std::fs::File::open(parent)?.sync_all()?;
             Ok(())
         })();

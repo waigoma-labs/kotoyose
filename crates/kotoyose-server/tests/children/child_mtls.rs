@@ -681,7 +681,7 @@ pub(crate) fn publish_update(host: &TestHost, version: &str, build: &str, bytes:
     let offer = json!({"version":version,"build_id":build,"sha256":hex::encode(Sha256::digest(bytes)),"size":bytes.len()});
     std::fs::write(snapshot.join("offer.json"), offer.to_string()).unwrap();
     std::fs::write(
-        snapshot.join(format!("KotoyoseChild-Setup-{version}.exe")),
+        snapshot.join(format!("Kotoyose-Setup-{version}.exe")),
         bytes,
     )
     .unwrap();

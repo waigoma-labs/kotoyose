@@ -256,6 +256,25 @@ test("in_a_browser_the_attention_feed_fills_the_list_marks_and_sends_nothing_to_
   });
 });
 
+test("the_feed_tells_how_many_chats_are_at_work_and_none_once_signed_out", async () => {
+  await withPage({ ipc: false }, async () => {
+    const heard = [];
+    const answers = [{ ...attention([]), running: 2 }, attention([]), new ApiError(401, "signed out")];
+    api.chatAttention = async () => {
+      const next = answers.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    const clock = manualTimers();
+    const stop = startAttentionFeed({ onRunning: (count) => heard.push(count), setTimer: clock.setTimer, clearTimer: clock.clearTimer });
+    await flush();
+    await clock.fire();
+    await clock.fire();
+    stop();
+    assert.deepEqual(heard, [2, 0, 0], "an older Host does not say");
+  });
+});
+
 test("a_lapsed_session_clears_the_list_marks", async () => {
   await withPage({ ipc: false }, async () => {
     conversationMarks.update({ items: [{ kind: "unread", conversation_key: "chat:other", interaction_id: 8 }] });

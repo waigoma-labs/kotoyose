@@ -1,3 +1,4 @@
+import { t } from "../../../core/i18n.js";
 import { groupByTag } from "../../../core/tag-view.js";
 import { effortStepsFor, findModel, notOfferedNote } from "../../../core/model-catalog.js";
 import { effortLabel, modelLabel } from "../../../components/model-label.js";
@@ -83,10 +84,11 @@ export function chooseAlias(sel, catalog, name) {
 /**
  * The selection a chat opens with. A conversation reopens on the connection it stored for its model (none included:
  * the connection sent is part of the CLI session's resume key); a new chat starts from `rememberedConnection(ref)`,
- * the connection last chosen for the model in this browser.
+ * the connection last chosen for the model in this browser. In a `fresh` chat an approval nobody chose is Auto where
+ * the model's tool has it; a conversation that exists keeps the server's default.
  */
 export function initialSelection({
-  catalog, sessionSettings: settings, project, lastCompletedModel, turns, preferred, rememberedConnection = () => null,
+  catalog, sessionSettings: settings, project, lastCompletedModel, turns, preferred, rememberedConnection = () => null, fresh = false,
 } = {}) {
   const projectName = settings?.project ?? project?.name ?? null;
   const preferredModel = findModel(catalog, preferred);
@@ -105,12 +107,22 @@ export function initialSelection({
   }
   const model = [settings?.model, project?.model, preferred].find((name) => known(catalog, name)) ?? fallback;
   if (!model && catalog?.aliases?.length) return chooseAlias(compose(catalog, fields), catalog, catalog.aliases[0].name);
-  return compose(catalog, {
+  const selection = compose(catalog, {
     ...fields, model,
     effort: settings?.model === model ? settings?.reasoning_effort ?? settings?.effort : project?.effort,
     connection: storedConnection(settings) !== undefined && settings.model === model
       ? storedConnection(settings) : rememberedConnection(model),
   });
+  const chosen = fields.approval ?? byName(catalog?.toolsets, selection.toolset)?.approval;
+  return fresh && !chosen ? withDefaultApproval(selection, catalog) : selection;
+}
+
+/** The approval of a new chat: Auto where the model's tool has it, else the server's default. `approvalDefault` marks
+ * it as not chosen by anyone, so it follows the model until the first message. */
+function withDefaultApproval(sel, catalog) {
+  const offered = allowedPresets(catalog ?? {}).some(({ id }) => id === AUTO_PRESET);
+  const approval = offered && autoSupported(sel, catalog) ? AUTO_PRESET : catalog?.default_preset ?? null;
+  return sel.approvalDefault && sel.approval === approval ? sel : { ...sel, approval, approvalDefault: true };
 }
 
 function edit(sel, fields) {
@@ -159,7 +171,10 @@ export const chooseFolder = (sel, _catalog, folder) => ({ ...sel, folder: folder
 export const chooseNoFolder = (sel) => ({ ...sel, folder: null, noFolder: true });
 /** The consent to give the folder to a model that may train on the data (per conversation, off by default). */
 export const chooseTrainingWorkspace = (sel, _catalog, allowed) => ({ ...sel, trainingWorkspace: allowed === true });
-export const chooseApproval = (sel, _catalog, approval) => edit(sel, { approval });
+export const chooseApproval = (sel, _catalog, approval) => {
+  const next = edit(sel, { approval });
+  return next.approvalDefault ? { ...next, approvalDefault: false } : next;
+};
 export const chooseToolset = (sel, _catalog, toolset) => edit(sel, { toolset });
 export const clearAlias = (sel) => ({ ...sel, alias: null, mode: SELECTION_MODE.COMPOSE });
 
@@ -175,7 +190,7 @@ export function choosePlace(sel, catalog, place) {
 }
 
 /** The group of the combos in `modelGroups`; every other group is a provider. */
-export const COMBOS_GROUP = "Combos";
+export const COMBOS_GROUP = t("Combos");
 
 export function modelGroups(catalog, place) {
   const groups = new Map();
@@ -197,20 +212,20 @@ export function savedGroups(catalog, tagsResponse) {
   const aliases = catalog.aliases ?? [];
   const tags = Object.fromEntries(aliases.map(({ name, tags }) => [name, tags ?? tagsResponse?.tags?.alias?.[name]]));
   return groupByTag(aliases.map(({ name }) => name), tags).map(({ tag, names }) => ({
-    tag: tag === "Untagged" ? "No tag" : tag, items: names.map((name) => ({ name })),
+    tag: tag === t("Untagged") ? t("No tag") : tag, items: names.map((name) => ({ name })),
   }));
 }
 
 export function validateSelection(sel, catalog) {
   if (sel?.mode === SELECTION_MODE.ALIAS) {
-    if (!byName(catalog?.aliases, sel.alias)) return ["Choose a model"];
-    return sel.approval === AUTO_PRESET && !autoSupported(sel, catalog) ? [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`] : [];
+    if (!byName(catalog?.aliases, sel.alias)) return [t("Choose a model")];
+    return sel.approval === AUTO_PRESET && !autoSupported(sel, catalog) ? [t`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`] : [];
   }
-  if (!known(catalog, sel?.model)) return ["Choose a model"];
-  if (!sel.place) return ["Choose a place"];
-  if (sel.approval === AUTO_PRESET && !autoSupported(sel, catalog)) return [`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`];
+  if (!known(catalog, sel?.model)) return [t("Choose a model")];
+  if (!sel.place) return [t("Choose a place")];
+  if (sel.approval === AUTO_PRESET && !autoSupported(sel, catalog)) return [t`Auto approval: ${AUTO_UNSUPPORTED.toLowerCase()}`];
   const model = findModel(catalog, sel.model);
-  if (model && !usable(model, sel.place)) return [model.places?.[sel.place]?.error ?? "Choose a model"];
+  if (model && !usable(model, sel.place)) return [model.places?.[sel.place]?.error ?? t("Choose a model")];
   return [];
 }
 
@@ -298,14 +313,20 @@ export function runTargetForModel(model, catalog) {
 }
 
 export const APPROVAL_NAMES = {
-  "read-only": "Read only", "ask-all": "Ask all", "edit-auto": "Auto edit",
-  "edit-auto-ask": "Auto edit, ask", auto: "Auto", full: "Full",
+  "read-only": t("Read only"), "ask-all": t("Ask all"), "edit-auto": t("Auto edit"),
+  "edit-auto-ask": t("Auto edit, ask"), auto: t("Auto"), full: t("Full"),
+};
+
+/** What each one allows, in a line (the words of the Host's catalog). */
+export const APPROVAL_TITLES = {
+  "read-only": t("Read only"), "ask-all": t("Ask for everything but reads"), "edit-auto": t("Auto edit, no commands"),
+  "edit-auto-ask": t("Auto edit, ask for the rest"), auto: t("Auto (provider reviews risky actions)"), full: t("Allow everything"),
 };
 
 // Short chip labels for narrow screens, chosen by the approval value, not by the width.
 // Each value gets its own label (5 characters at most), taken from the words of its full label.
 export const APPROVAL_SHORT = Object.freeze({
-  "read-only": "Read", "ask-all": "Ask", ask: "Ask", "edit-auto": "Edit", "edit-auto-ask": "Auto", auto: "AI", full: "Full",
+  "read-only": t("Read"), "ask-all": t("Ask"), ask: t("Ask"), "edit-auto": t("Edit"), "edit-auto-ask": t("Edit?"), auto: t("Auto"), full: t("Full"),
 });
 
 /** The short approval label: the mapped name, else the first word of the label. */
@@ -315,7 +336,7 @@ export function approvalShortLabel(approval, label) {
 
 export function chipLabels(sel, catalog) {
   const model = findModel(catalog, sel?.model);
-  const label = model ? modelLabel(model) : sel?.model ?? "Choose model";
+  const label = model ? modelLabel(model) : sel?.model ?? t("Choose model");
   const approval = sel?.approval ?? catalog?.default_preset;
   // The server opens the place's own folder when no cwd is sent, so "No folder" shows it for a model that may use it.
   const placeFolder = byName(catalog?.places, sel?.place)?.cwd;
@@ -332,15 +353,15 @@ export function chipLabels(sel, catalog) {
     modelWarning: notOfferedNote(model),
     // A model run with an API key is billed per token: the chip says so.
     billing: effectiveConnection(sel, catalog)?.auth === "api_key" ? "API" : null,
-    toolset: sel?.toolset ?? "No toolset",
-    place: sel?.place ?? "Choose place",
-    folder: folderPath ?? "No folder",
+    toolset: sel?.toolset ?? t("No toolset"),
+    place: sel?.place ?? t("Choose place"),
+    folder: folderPath ?? t("No folder"),
     // The folder as the chip names it; null when there is none.
-    folderName: folderName ?? (sel?.noFolder ? "No folder" : null),
+    folderName: folderName ?? (sel?.noFolder ? t("No folder") : null),
     worktree: sel?.place ? worktree?.name ?? null : null,
-    approval: APPROVAL_NAMES[approval] ?? approval ?? "Default approval",
+    approval: APPROVAL_NAMES[approval] ?? approval ?? t("Default approval"),
     // The whole folder chip: "No folder" stands alone (no place name appended), otherwise "folder · place".
-    folderChip: !sel?.place ? "Choose folder" : !folderPath && (sel?.noFolder || use.kind === "withheld") ? "No folder"
+    folderChip: !sel?.place ? t("Choose folder") : !folderPath && (sel?.noFolder || use.kind === "withheld") ? t("No folder")
       : [folderName, sel.place].filter(Boolean).join(" · "),
   };
 }
@@ -361,8 +382,8 @@ export function allowedPresets(catalog) {
 }
 
 export const AUTO_PRESET = "auto";
-export const AUTO_HINT = "The provider reviews risky actions";
-export const AUTO_UNSUPPORTED = "Not supported by this connection";
+export const AUTO_HINT = t("The provider reviews risky actions");
+export const AUTO_UNSUPPORTED = t("Not supported by this connection");
 
 /**
  * Whether the run target of `sel` has the provider's own auto mode (`auto_mode: "native"` on the alias or on the
@@ -377,10 +398,12 @@ export function autoSupported(sel, catalog) {
 
 /**
  * `next` after a change of run target: Auto does not survive a target that cannot run it. It falls back to the
- * approval the selection had before (when that was not Auto), else the default preset.
+ * approval the selection had before (when that was not Auto), else the default preset. In a `fresh` chat an approval
+ * nobody chose simply becomes the new target's own default.
  * @returns {{ selection: object, fellBack: boolean }}
  */
-export function settleAutoApproval(previous, next, catalog) {
+export function settleAutoApproval(previous, next, catalog, { fresh = false } = {}) {
+  if (fresh && next?.approvalDefault) return { selection: withDefaultApproval(next, catalog), fellBack: false };
   if (next?.approval !== AUTO_PRESET || autoSupported(next, catalog)) return { selection: next, fellBack: false };
   const before = previous?.approval && previous.approval !== AUTO_PRESET ? previous.approval : catalog?.default_preset ?? null;
   return { selection: { ...next, approval: before }, fellBack: true };

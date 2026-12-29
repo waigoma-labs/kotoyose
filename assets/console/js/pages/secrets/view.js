@@ -3,13 +3,14 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
 import { timeLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { UNTAGGED, groupByTag, tagColor } from "../../core/tag-view.js";
 import { confirmButton } from "../../components/confirm.js";
 import { factList, openButton, settingList, settingRow, stateText } from "../../components/setting-row.js";
 import { emptyState } from "../../components/states.js";
 import { tagChips } from "../../components/tags-field.js";
 import { openSecretPeek } from "./form.js";
-import { formatMasked, usedByText } from "./model.js";
+import { formatMasked, usedByText, userNames } from "./model.js";
 
 /** What opens under a row: its tags, each change saved at once, and what can be done with the secret. */
 function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
@@ -21,15 +22,15 @@ function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
     onCommit: (list) => {
       // One after the other: the last list sent is the one that stays.
       saving = saving.then(() => api.putTags("secret", name, list))
-        .then((stored) => onTags(name, stored?.tags ?? list), (error) => onTags(name, null, `Could not save the tags: ${error.message}`));
+        .then((stored) => onTags(name, stored?.tags ?? list), (error) => onTags(name, null, t`Could not save the tags: ${error.message}`));
     },
   });
-  const replace = el("button", { class: "btn", type: "button", "aria-label": `Replace ${name}`, onclick: () => openSecretPeek({
-    title: "Replace a secret", subtitle: name, name, purpose: entry.purpose || "", refresh,
-  }) }, "Replace");
+  const replace = el("button", { class: "btn", type: "button", "aria-label": t`Replace ${name}`, onclick: () => openSecretPeek({
+    title: t("Replace a secret"), subtitle: name, name, purpose: entry.purpose || "", refresh,
+  }) }, t("Replace"));
   // A secret that is in use stays: what uses it would stop working.
   const remove = usedBy.length ? null : confirmButton({
-    label: "Delete", className: "btn btn-quiet-danger", onStatus: row.setError,
+    label: t("Delete"), className: "btn btn-quiet-danger", onStatus: row.setError,
     onConfirm: async () => {
       await api.deleteSecret(name);
       await refresh();
@@ -37,10 +38,10 @@ function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
   });
   row.setPanel(
     factList([
-      { name: "Tags", value: chips.node },
-      entry.purpose && { name: "Note", value: entry.purpose },
-      usedBy.length > 0 && { name: "Used by", value: usedByText(usedBy).replace(/^Used by /, "") },
-      entry.updated_at && { name: "Saved", value: timeLabel(entry.updated_at) },
+      { name: t("Tags"), value: chips.node },
+      entry.purpose && { name: t("Note"), value: entry.purpose },
+      usedBy.length > 0 && { name: t("Used by"), value: userNames(usedBy) },
+      entry.updated_at && { name: t("Saved"), value: timeLabel(entry.updated_at) },
     ]),
     el("div", { class: "setting-row-side" }, replace, remove));
   row.showPanel(true);
@@ -48,7 +49,7 @@ function secretPanel(row, entry, { tags, suggestions, refresh, onTags }) {
 
 /** One line per secret, under the heading of each of its tags; those without a tag come last. */
 export function savedSecrets(secrets, context) {
-  if (!secrets.length) return settingList(emptyState("No secrets yet. A subscription login does not need one."));
+  if (!secrets.length) return settingList(emptyState(t("No secrets yet. A subscription login does not need one.")));
   const { refresh } = context;
   const entries = new Map(secrets.map((entry) => [entry.name, entry]));
   const errors = new Map();
@@ -62,9 +63,9 @@ export function savedSecrets(secrets, context) {
     row.classList.add("is-compact");
     row.setError(errors.get(name) ?? "");
     if (!entry.set) {
-      row.setSide(stateText("No value yet", "warning"), el("button", { class: "btn btn-sm", type: "button", "aria-label": `Enter the value for ${name}`, onclick: () => openSecretPeek({
-        title: "Enter a secret", subtitle: name, name, purpose: entry.purpose || "", refresh,
-      }) }, "Enter the value"));
+      row.setSide(stateText(t("No value yet"), "warning"), el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Enter the value for ${name}`, onclick: () => openSecretPeek({
+        title: t("Enter a secret"), subtitle: name, name, purpose: entry.purpose || "", refresh,
+      }) }, t("Enter the value")));
       return row;
     }
     const isOpen = open?.name === name && open.tag === tag;
@@ -100,10 +101,10 @@ export function savedSecrets(secrets, context) {
       return;
     }
     list.replaceChildren(...groups.map((group) => {
-      const label = group.tag === UNTAGGED ? "untagged" : group.tag;
+      const label = group.tag === UNTAGGED ? t("untagged") : group.tag;
       const heading = el("h2", { class: "setting-list-heading" }, `# ${label}`);
       heading.style.color = tagColor(group.tag).fg;
-      return el("section", { class: "setting-list-group", "aria-label": `Tag ${label}` }, heading, rows(group));
+      return el("section", { class: "setting-list-group", "aria-label": t`Tag ${label}` }, heading, rows(group));
     }));
   }
   draw();
@@ -116,14 +117,14 @@ export function unprotectedSecrets(items, { disabled, ...context }) {
   return settingList(items.map((item) => {
     const row = settingRow({
       title: item.label, sub: true,
-      description: `${item.current.startsWith("env:") ? `In the environment variable ${item.current.slice(4)}` : "In the settings file"}`,
+      description: `${item.current.startsWith("env:") ? t`In the environment variable ${item.current.slice(4)}` : t("In the settings file")}`,
     });
-    row.setSide(el("button", { class: "btn", type: "button", disabled, "aria-label": `Move to Secrets: ${item.label}`, onclick: () => openSecretPeek({
-      title: "Move to Secrets", subtitle: item.label, name: item.suggested_name, purpose: `Moved from ${item.label}`, ...context,
-    }) }, "Move to Secrets"));
+    row.setSide(el("button", { class: "btn", type: "button", disabled, "aria-label": t`Move to Secrets: ${item.label}`, onclick: () => openSecretPeek({
+      title: t("Move to Secrets"), subtitle: item.label, name: item.suggested_name, purpose: t`Moved from ${item.label}`, ...context,
+    }) }, t("Move to Secrets")));
     return row;
   }), {
-    title: "Secrets to protect",
-    description: "Not encrypted: other programs can read these. Move each one, then select it where it is used.",
+    title: t("Secrets to protect"),
+    description: t("Not encrypted: other programs can read these. Move each one, then select it where it is used."),
   });
 }

@@ -1,7 +1,8 @@
 // Places: where a compose alias runs. A host place can isolate its work on this machine; a Child place runs on that
 // Child. Its folders are the ones callers can browse and choose for a session (folders-field.js).
 
-import { api } from "../../core/api.js";
+import { api, placementChoices } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { descriptionField, propertyRows } from "../../components/settings-parts.js";
 import { entityForm, entityHash, entityPage, SAVED } from "../../components/entity-page.js";
 import { selectInput } from "../../components/form.js";
@@ -24,7 +25,7 @@ async function loadChildren() {
 }
 
 function childrenNotice(error) {
-  return error ? notice(`Could not load the enrolled Children: ${error}`) : null;
+  return error ? notice(t`Could not load the enrolled Children: ${error}`) : null;
 }
 
 export async function renderPlaces(main, context) {
@@ -35,29 +36,32 @@ export async function renderPlaces(main, context) {
   const catalogPlaces = new Map((catalog?.places || []).map((place) => [place.name, place]));
   return entityPage(main, context, {
     route: "places",
-    title: "Places",
-    subtitle: "Choose where a compose alias runs and which folders it can use there.",
-    newLabel: "New place",
+    title: t("Places"),
+    subtitle: t("Choose where a compose alias runs and which folders it can use there."),
+    newLabel: t("New place"),
     singular: "place",
     items: placesByMachine(config.places),
     ordered: true,
     groupBy: machineHeading,
-    emptyText: "No places yet. Create one to say where work runs and which folders it may use.",
+    emptyText: t("No places yet. Create one to say where work runs and which folders it may use."),
     notices: [catalogNotice(error), childrenNotice(childrenError)],
     row: (_name, place) => ({ sub: place.cwd || null }),
     editor: ({ name, isNew, value }) => {
-      const machine = selectInput(value.on ?? "host", machineChoices(children), { "aria-label": "Machine" });
-      const isolation = selectInput(value.isolation ?? "local", ISOLATION_CHOICES, { "aria-label": "Isolation" });
+      const machine = selectInput(value.on ?? "host", machineChoices(children), { "aria-label": t("Machine") });
+      const isolationChoices = placementChoices(ISOLATION_CHOICES);
+      const onlyLocal = isolationChoices.length < 2 && (value.isolation ?? "local") === "local";
+      const isolation = selectInput(value.isolation ?? "local", isolationChoices, { "aria-label": t("Isolation") },
+        { staleLabel: () => t("isolated (not available on this host)") });
       const catalogPlace = isNew ? null : catalogPlaces.get(name) || null;
       const place = placeFolders({ name: isNew ? null : name, value, browse: catalogPlace?.browse ?? null, children });
       const description = descriptionField(value.description);
       const rows = propertyRows([
-        { label: "Machine", control: machine, hint: "Host runs on this machine; a Child runs on that enrolled machine." },
-        { label: "Isolation", control: isolation, hint: "Host places only. Isolated work runs in a sandbox on this machine." },
-        { label: "Folders", control: place.folders },
-        { label: "Default folder", control: place.defaultFolder, hint: "Where work starts when no folder is chosen." },
+        { label: t("Machine"), control: machine, hint: t("Host runs on this machine; a Child runs on that enrolled machine.") },
+        { label: t("Isolation"), control: isolation, hint: t("Host places only. Isolated work runs in a sandbox on this machine.") },
+        { label: t("Folders"), control: place.folders },
+        { label: t("Default folder"), control: place.defaultFolder, hint: t("Where work starts when no folder is chosen.") },
       ]);
-      const syncIsolation = () => rows.setRowHidden(isolation, isChildMachine(machine.value));
+      const syncIsolation = () => rows.setRowHidden(isolation, isChildMachine(machine.value) || onlyLocal);
       machine.addEventListener("change", () => {
         syncIsolation();
         place.setMachine(machine.value);
@@ -68,7 +72,7 @@ export async function renderPlaces(main, context) {
         header: { description },
         sections: [
           rows,
-          isNew ? null : usedBySection(composeUsers(catalog, "place", name), { singular: "place", who: "compose alias" }),
+          isNew ? null : usedBySection(composeUsers(catalog, "place", name), { singular: "place", who: t("compose alias") }),
         ],
         notice: context.notice,
         back: "#/places",
@@ -85,7 +89,7 @@ export async function renderPlaces(main, context) {
             await api.putPlace(target, body);
           } catch (error) {
             // The server's words name the config keys; say it with the labels of this form.
-            if (/cwd outside roots/.test(error.message)) throw new Error("Default folder is not in Folders.");
+            if (/cwd outside roots/.test(error.message)) throw new Error(t("Default folder is not in Folders."));
             throw error;
           }
           return isNew ? { hash: placeHash(target) } : { refresh: SAVED };

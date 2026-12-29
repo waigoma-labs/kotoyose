@@ -1,5 +1,6 @@
 import { segmentedControl } from "../../components/form.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 const inputChanged = (node) => node.dispatchEvent(new Event("input", { bubbles: true }));
 
@@ -8,7 +9,7 @@ export function modelEffortFields(steps, value, isNew) {
   let effort = value.effort ?? "";
   const savedEffortUnavailable = effort !== "" && !steps.includes(effort);
   const defaultEffort = segmentedControl({
-    options: [{ value: "", label: "Default" }, ...steps.map((step) => ({ value: step, label: step }))],
+    options: [{ value: "", label: t("Default") }, ...steps.map((step) => ({ value: step, label: step }))],
     value: effort,
     onChange: (next) => {
       effort = next;
@@ -18,13 +19,13 @@ export function modelEffortFields(steps, value, isNew) {
   });
   // Keep a saved but unavailable default until the user replaces it with an offered choice.
   const unavailableHint = savedEffortUnavailable
-    ? el("span", {}, el("br"), `Saved effort: ${effort} (currently unavailable).`) : null;
-  const defaultHint = el("span", {}, "Used when an alias or turn does not choose an effort.",
+    ? el("span", {}, el("br"), t`Saved effort: ${effort} (currently unavailable).`) : null;
+  const defaultHint = el("span", {}, t("Used when an alias or turn does not choose an effort."),
     unavailableHint);
 
   const selected = new Set(value.efforts?.length ? value.efforts : steps);
   const choices = [...new Set([...steps, ...selected])];
-  const allowed = el("div", { class: "chips", role: "group", "aria-label": "Allowed efforts" }, choices.map((step) => {
+  const allowed = el("div", { class: "chips", role: "group", "aria-label": t("Allowed efforts") }, choices.map((step) => {
     const button = el("button", {
       class: "chip effort-chip", type: "button", "aria-pressed": String(selected.has(step)),
       onclick: () => {
@@ -36,12 +37,12 @@ export function modelEffortFields(steps, value, isNew) {
     }, step);
     return button;
   }));
-  const emptyHint = isNew ? "Choose the effort steps after the model is saved." : "The agent has not reported effort levels yet.";
+  const emptyHint = isNew ? t("Choose the effort steps after the model is saved.") : t("The agent has not reported effort levels yet.");
   return {
     rows: [
-      { label: "Default effort", control: el("div", { role: "group", "aria-label": "Default effort" }, defaultEffort), hint: defaultHint },
-      { label: "Allowed efforts", control: allowed,
-        hint: steps.length ? "Toggle off any effort to restrict the choices. An empty list uses the defaults." : emptyHint },
+      { label: t("Default effort"), control: el("div", { role: "group", "aria-label": t("Default effort") }, defaultEffort), hint: defaultHint },
+      { label: t("Allowed efforts"), control: allowed,
+        hint: steps.length ? t("Toggle off any effort to restrict the choices. An empty list uses the defaults.") : emptyHint },
     ],
     read: () => {
       const efforts = choices.filter((step) => selected.has(step));

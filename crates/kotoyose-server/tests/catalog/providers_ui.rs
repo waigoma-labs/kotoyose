@@ -353,6 +353,19 @@ async fn console_crud_settings_machine_and_tools_contracts() {
             "{provider}"
         );
     }
+    // 実際のインストールは始めない。知らないものと、CSRF の印が無い要求を断ることだけを見る。
+    for (path, csrf, expected) in [
+        (
+            "/admin/setup/openai_compat/install",
+            true,
+            StatusCode::NOT_FOUND,
+        ),
+        ("/admin/setup/claude/install", false, StatusCode::FORBIDDEN),
+    ] {
+        let (status, _) = request(&app, "POST", path, json!({}), csrf).await;
+        assert_eq!(status, expected, "{path}");
+    }
+    assert_eq!(setup["tools"]["claude"]["installing"], false);
     let root = tower::ServiceExt::oneshot(
         app.clone(),
         axum::http::Request::get("/")
@@ -1045,6 +1058,157 @@ async fn interactive_child_login_enforces_csrf_conflicts_validation_and_stream_l
         request(&app, "GET", &next_path, json!({}), false).await.1["status"],
         "cancelled"
     );
+}
+
+/// 保存していない接続は、ログインに成功したとき (または Child の CLI がログイン済みのとき) にだけ登録する。
+#[tokio::test]
+async fn a_new_connection_is_saved_only_once_it_is_signed_in() {
+    use kotoyose_protocol::Frame;
+    let state = AppState::new(
+        ConfigV2::default(),
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+    );
+    let app = build_router(state.clone());
+    let (outbox, mut received) = tokio::sync::mpsc::channel(16);
+    state.child_hub.register_child("desktop", outbox);
+    let path = "/admin/connections/claude-sub/login";
+    let draft = json!({"connection": {
+        "driver": "claude", "provider": "claude", "on": "child:desktop",
+        "auth": {"kind": "subscription", "config_dir": null, "home": null},
+        "data_policy": "no_training", "show_quota": true,
+    }});
+    assert_eq!(
+        request(&app, "POST", path, json!({}), true).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let broken = json!({"connection": {"driver": "claude", "auth": {"kind": "subscription"}, "on": "nowhere"}});
+    assert_eq!(
+        request(&app, "POST", path, broken, true).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // 1 回目は失敗、2 回目は成功。どちらも、はじめに Child の状態を見る。
+    for signs_in in [false, true] {
+        let child_state = state.clone();
+        let mut inbox = received;
+        let child = tokio::spawn(async move {
+            let hub = &child_state.child_hub;
+            let answer = |stream, kind: &str, payload| Frame {
+                stream,
+                kind: kind.into(),
+                payload,
+            };
+            let status = inbox.recv().await.unwrap();
+            assert_eq!(status.kind, "status");
+            let logged_out = answer(
+                status.stream,
+                "status_result",
+                json!({"state": "logged_out"}),
+            );
+            hub.handle_incoming_frame("desktop", logged_out)
+                .await
+                .unwrap();
+            let login = inbox.recv().await.unwrap();
+            assert_eq!(login.kind, "login");
+            let exit = json!({"returncode": i32::from(!signs_in), "success": signs_in});
+            hub.handle_incoming_frame("desktop", answer(login.stream, "login_exit", exit))
+                .await
+                .unwrap();
+            inbox
+        });
+        let (status, session) = request(&app, "POST", path, draft.clone(), true).await;
+        assert_eq!(status, StatusCode::OK);
+        received = child.await.unwrap();
+        assert_eq!(
+            session["status"],
+            if signs_in { "succeeded" } else { "failed" }
+        );
+        assert_eq!(
+            state
+                .config
+                .read()
+                .await
+                .connections
+                .contains_key("claude-sub"),
+            signs_in
+        );
+    }
+    // 保存済みの名前では、下書きを受け付けない。
+    assert_eq!(
+        request(&app, "POST", path, draft.clone(), true).await.0,
+        StatusCode::CONFLICT
+    );
+    let ready = tokio::spawn({
+        let state = state.clone();
+        async move {
+            let status = received.recv().await.unwrap();
+            state
+                .child_hub
+                .handle_incoming_frame(
+                    "desktop",
+                    Frame {
+                        stream: status.stream,
+                        kind: "status_result".into(),
+                        payload: json!({"state": "logged_in"}),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+    });
+    let second = "/admin/connections/claude-sub-2/login";
+    let (_, session) = request(&app, "POST", second, draft, true).await;
+    ready.await.unwrap();
+    assert_eq!(session["status"], "succeeded");
+    assert!(
+        state
+            .config
+            .read()
+            .await
+            .connections
+            .contains_key("claude-sub-2")
+    );
+}
+
+/// 保存の応答は、状態の確認を待たない。下書きの確認は、設定を変えずに結果だけを返す。
+#[tokio::test]
+async fn saving_does_not_wait_for_the_check_and_a_draft_check_saves_nothing() {
+    let api = held_api().await;
+    let state = AppState::new(
+        ConfigV2::default(),
+        None,
+        StoragePool::memory(),
+        AdminAuthConfig::new("admin", None),
+        None,
+    );
+    let app = build_router(state.clone());
+    let body = json!({
+        "driver": "openai", "provider": "openai_compat", "on": "local", "data_policy": "unknown",
+        "auth": {"kind": "api_key", "env": "PATH", "base_url": api.base_url},
+    });
+    let (status, saved) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        request(&app, "PUT", "/admin/connections/held", body.clone(), true),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["connection"]["state"]["checking"], true);
+
+    api.release.add_permits(10);
+    let path = "/admin/connections/draft/check";
+    assert_eq!(
+        request(&app, "POST", path, body.clone(), false).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, checked) = request(&app, "POST", path, body.clone(), true).await;
+    assert_eq!((status, &checked["auth"]), (StatusCode::OK, &json!("ok")));
+    api.status.store(401, std::sync::atomic::Ordering::SeqCst);
+    let (_, checked) = request(&app, "POST", path, body, true).await;
+    assert_eq!(checked["auth"], "logged_out");
+    assert!(!state.config.read().await.connections.contains_key("draft"));
 }
 
 /// 応答を `release` まで保留する API。probe を待たないことと、起動回数を確かめる。

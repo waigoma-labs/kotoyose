@@ -3,31 +3,28 @@
 
 import { el } from "../../core/dom.js";
 import { count } from "../../core/format.js";
+import { counted, t } from "../../core/i18n.js";
 import { formatGenerationRate, formatTtft, rateSourceTitle } from "../../core/turn-metrics-model.js";
 import { contextOccupancyTone, formatCompactTokens } from "./chat-metrics.js";
-
-function pluralize(n, singular, plural) {
-  return `${n} ${n === 1 ? singular : plural}`;
-}
 
 function formatContextSegment(context) {
   if (context && context.percent !== null && context.percent !== undefined) {
     return {
       text: `◔ ${context.percent}%`,
-      title: `Context: ${count(context.tokens)} / ${count(context.window)} (${context.percent}%)`,
+      title: t`Context: ${count(context.tokens)} / ${count(context.window)} (${context.percent}%)`,
       tone: contextOccupancyTone(context.percent),
     };
   }
   if (context && context.tokens !== null && context.tokens !== undefined) {
     return {
       text: "◔ —",
-      title: `Context: ${count(context.tokens)} tokens used (window unknown)`,
+      title: t`Context: ${count(context.tokens)} tokens used (window unknown)`,
       tone: "",
     };
   }
   return {
     text: "◔ —",
-    title: "Context usage unknown",
+    title: t("Context usage unknown"),
     tone: "",
   };
 }
@@ -35,8 +32,8 @@ function formatContextSegment(context) {
 function formatTokensSegment(metrics) {
   if (metrics.totalTokens === null || metrics.totalTokens === undefined) {
     return {
-      text: "— tokens",
-      title: "Total session tokens (prompt + completion + cache)",
+      text: t("— tokens"),
+      title: t("Total session tokens (prompt + completion + cache)"),
     };
   }
   const totalText = formatCompactTokens(metrics.totalTokens);
@@ -44,11 +41,11 @@ function formatTokensSegment(metrics) {
     ? metrics.cachedTokens
     : null;
   const text = cached !== null
-    ? `${totalText} tokens (${formatCompactTokens(cached)} cached)`
-    : `${totalText} tokens`;
+    ? t`${totalText} tokens (${formatCompactTokens(cached)} cached)`
+    : t`${totalText} tokens`;
   const title = cached !== null
-    ? `Total session tokens: ${count(metrics.totalTokens)} (${count(cached)} cache read)`
-    : `Total session tokens: ${count(metrics.totalTokens)}`;
+    ? t`Total session tokens: ${count(metrics.totalTokens)} (${count(cached)} cache read)`
+    : t`Total session tokens: ${count(metrics.totalTokens)}`;
   return { text, title };
 }
 
@@ -56,11 +53,11 @@ function formatTokensSegment(metrics) {
 export function buildStatusItems(metrics) {
   const stepsKnown = metrics.stepsKnown !== false && metrics.stepCount !== null && metrics.stepCount !== undefined;
   const items = [
-    { id: "turns", text: pluralize(metrics.turnCount, "turn", "turns"), priority: "primary" },
+    { id: "turns", text: counted(metrics.turnCount, "turn"), priority: "primary" },
     {
       id: "steps",
-      text: stepsKnown ? pluralize(metrics.stepCount, "step", "steps") : "— steps",
-      title: stepsKnown ? "Total tool calls in session" : "Tool step count unavailable until turn events load",
+      text: stepsKnown ? counted(metrics.stepCount, "step") : t("— steps"),
+      title: stepsKnown ? t("Total tool calls in session") : t("Tool step count unavailable until turn events load"),
       priority: "primary",
     },
   ];
@@ -72,7 +69,7 @@ export function buildStatusItems(metrics) {
     items.push({
       id: "speed",
       text: [ttft, rate].filter(Boolean).join(" · "),
-      title: (rate && rateSourceTitle({ gen_source: metrics.genSource, estimated })) || "Last turn generation metrics",
+      title: (rate && rateSourceTitle({ gen_source: metrics.genSource, estimated })) || t("Last turn generation metrics"),
       priority: "secondary",
       ...(estimated ? { ttftText: ttft, rateText: rate } : {}),
     });
@@ -89,8 +86,8 @@ export function buildStatusItems(metrics) {
   if (metrics.cacheHitPercent !== null) {
     items.push({
       id: "cache",
-      text: `cache ${metrics.cacheHitPercent}%`,
-      title: "Session prompt cache hit rate",
+      text: t`cache ${metrics.cacheHitPercent}%`,
+      title: t("Session prompt cache hit rate"),
       priority: "secondary",
     });
   }
@@ -110,7 +107,7 @@ export function buildStatusItems(metrics) {
 export function mountStatusBar() {
   const node = el("div", {
     class: "chat-status-bar mono",
-    "aria-label": "Session metrics",
+    "aria-label": t("Session metrics"),
   });
 
   function update(metrics) {

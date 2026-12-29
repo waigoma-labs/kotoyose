@@ -1,5 +1,7 @@
 // Model strengths: DOM-free decisions on which categories to show, when scores are stale and what a save sends.
 
+import { t } from "../../core/i18n.js";
+
 export const STANDARD_CATEGORIES = Object.freeze(["implementation", "review", "research", "ui"]);
 export const STALE_DAYS = 90;
 const DAY_MS = 86_400_000;
@@ -35,13 +37,13 @@ export function strengthsBody(scores, original, now = new Date()) {
  */
 export function measurementText(strengths, now = new Date()) {
   const hasScores = Object.keys(strengths?.scores ?? {}).length > 0;
-  if (!strengths?.measured_at && !strengths?.measured_by) return hasScores ? "No measurement recorded." : "Not measured.";
+  if (!strengths?.measured_at && !strengths?.measured_by) return hasScores ? t("No measurement recorded.") : t("Not measured.");
   if (!strengths.measured_at) {
-    return [`Source: ${strengths.measured_by}`, strengths.samples != null ? `· ${strengths.samples} tasks` : null].filter(Boolean).join(" ");
+    return [t`Source: ${strengths.measured_by}`, strengths.samples != null ? t`· ${strengths.samples} tasks` : null].filter(Boolean).join(" ");
   }
-  const parts = ["Measured", String(strengths.measured_at).slice(0, 10),
+  const parts = [t("Measured"), String(strengths.measured_at).slice(0, 10),
     strengths.measured_by ? `· ${strengths.measured_by}` : null,
-    strengths.samples != null ? `· ${strengths.samples} tasks` : null,
-    isStale(strengths, now) ? "· Stale" : null];
+    strengths.samples != null ? t`· ${strengths.samples} tasks` : null,
+    isStale(strengths, now) ? t("· Stale") : null];
   return parts.filter(Boolean).join(" ");
 }

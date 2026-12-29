@@ -8,6 +8,7 @@ import { createOlderRow } from "./older-row.js";
 import { createRootedObserver } from "./rooted-observer.js";
 import { chatHref } from "../executions/routes.js";
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { isTouchInput } from "../../core/touch.js";
 import { el } from "../../core/dom.js";
 import { openingFocus } from "../../core/touch.js";
@@ -21,7 +22,7 @@ import { bytesLabel } from "../../core/format.js";
 import { placeIn, rememberPlace } from "./scroll-memory.js";
 import { TURN_EVENTS_STATE } from "./session-events.js";
 import { buildWakeStatusDivider, renderHistoricalTurn } from "./timeline.js";
-import { isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
+import { isBackgroundChild, isCancelledTurn, partitionHistoryTurns } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
 import { loadDefaultAlias } from "./chat-preferences.js";
 import { draftKey } from "./draft-store.js";
@@ -35,12 +36,12 @@ import { discardRewindUploads } from "./file-attachments.js";
 const RETURN_PAGES = 5;
 
 export function mountConversation(chat) {
-  const titleNode = el("h1", { class: "chat-title" }, "New chat");
+  const titleNode = el("h1", { class: "chat-title" }, t("New chat"));
   const parentLink = el("a", { class: "chat-parent-link small", hidden: true });
   chat.titleWrap = el("div", { class: "chat-title-wrap" }, titleNode, parentLink);
   chat.showDelegatedFrom = (parent) => {
     parentLink.hidden = !parent;
-    parentLink.textContent = parent ? `Delegated from ${parent}` : "";
+    parentLink.textContent = parent ? t`Delegated from ${parent}` : "";
     if (parent) parentLink.setAttribute("href", chatHref(parent));
     else parentLink.removeAttribute("href");
   };
@@ -48,11 +49,11 @@ export function mountConversation(chat) {
   chat.headerModel = el("span", { class: "chat-header-model" });
   chat.syncHeaderModel = () => {
     // A gone default alias leaves no model chosen for the owner, whatever the fallback shows underneath.
-    chat.headerModel.textContent = chat.defaultAliasProblem ? "Choose model"
+    chat.headerModel.textContent = chat.defaultAliasProblem ? t("Choose model")
       : chat.selection?.alias || (chat.selection ? chipLabels(chat.selection, chat.catalog).model : "");
   };
   chat.settingsMeta = el("div", { class: "chips chat-header-settings", hidden: true });
-  chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, "Executions");
+  chat.execLink = el("a", { class: "btn btn-sm chat-exec-link", hidden: true, href: "#/executions" }, t("Executions"));
   chat.deleting = false;
 
   // Fork / Handoff banner: what the next send does to the conversation. The consents live in the strip above the
@@ -92,8 +93,8 @@ export function mountConversation(chat) {
   const connectionChanged = (previous, selected) => previous?.connection !== undefined && selected?.connection !== undefined
     && previous.connection !== selected.connection;
   const targetLabel = (target, withConnection = false) => {
-    const label = runTargetLabel({ model_ref: target?.name }, chat.catalog) ?? "previous model";
-    return withConnection ? `${label} · ${target?.connection ?? "default"}` : label;
+    const label = runTargetLabel({ model_ref: target?.name }, chat.catalog) ?? t("previous model");
+    return withConnection ? `${label} · ${target?.connection ?? t("default")}` : label;
   };
 
   chat.shouldForkOnSend = function() {
@@ -157,9 +158,9 @@ export function mountConversation(chat) {
     const [previous, selected] = [previousTarget(), selectedTarget()];
     const byConnection = connectionChanged(previous, selected);
     const summary = isImport
-      ? `Imported conversation — sending will fork context onto ${targetLabel(selected)}.`
-      : `Run target changed (${targetLabel(previous, byConnection)} → ${targetLabel(selected, byConnection)}) — sending will fork context into a new conversation.`;
-    const detail = el("span", { class: "small muted mono" }, "Checking handoff…");
+      ? t`Imported conversation — sending will fork context onto ${targetLabel(selected)}.`
+      : t`Run target changed (${targetLabel(previous, byConnection)} → ${targetLabel(selected, byConnection)}) — sending will fork context into a new conversation.`;
+    const detail = el("span", { class: "small muted mono" }, t("Checking handoff…"));
     const summaryNode = el("span", { class: "small" }, summary);
     chat.handoffBanner.replaceChildren(summaryNode, detail);
     chat.handoffBanner.hidden = false;
@@ -179,7 +180,7 @@ export function mountConversation(chat) {
         summaryNode.textContent = native.summary;
         detail.textContent = native.detail;
       } else {
-        detail.textContent = `${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${bytesLabel(preview.preview_bytes)}${preview.handoff_truncated ? " · truncated" : ""}${preview.file_planned ? " · transcript file planned" : ""}`;
+        detail.textContent = t`${preview.handoff_turns_included}/${preview.handoff_turns_total} turns · ${bytesLabel(preview.preview_bytes)}${preview.handoff_truncated ? t(" · truncated") : ""}${preview.file_planned ? t(" · transcript file planned") : ""}`;
       }
       offerConsent(preview);
       chat.syncSendButton();
@@ -194,7 +195,7 @@ export function mountConversation(chat) {
   async function deleteConversation() {
     const key = chat.conversationKey;
     if (!key || chat.deleting) return;
-    const confirmed = await confirmDialog({ title: "Delete this conversation?", confirmLabel: "Confirm delete" });
+    const confirmed = await confirmDialog({ title: t("Delete this conversation?"), confirmLabel: t("Confirm delete") });
     if (!confirmed || !chat.isAlive() || chat.conversationKey !== key) return;
     chat.deleting = true;
     headerMenu.setBusy(true);
@@ -221,7 +222,6 @@ export function mountConversation(chat) {
   chat.deleteConversation = deleteConversation;
   const headerMenu = mountHeaderMenu({
     onRename: renameConversation, onDelete: deleteConversation, extraItems: () => chat.menuExtras?.() ?? [],
-    hasConversation: () => Boolean(chat.conversationKey),
   });
   chat.headerMenu = headerMenu.node;
   chat.headerMenuControl = headerMenu;
@@ -233,15 +233,13 @@ export function mountConversation(chat) {
   chat.syncTitle = function() {
     const named = chat.conversationKey && chat.isFocus?.() ? chat.focusTitle?.() : null;
     const title = named || chat.sessionTitle;
-    titleNode.textContent = title || (chat.conversationKey ? chat.conversationKey : "New chat");
+    titleNode.textContent = title || (chat.conversationKey ? chat.conversationKey : t("New chat"));
     titleNode.className = title || !chat.conversationKey ? "chat-title" : "chat-title mono";
   };
 
   chat.updateHeader = function() {
     chat.syncTitle();
-    // Without a conversation the menu is only for the phone's extra items; chat.css hides it on wide screens.
-    if (chat.conversationKey) chat.headerMenu.removeAttribute("data-bare");
-    else chat.headerMenu.setAttribute("data-bare", "");
+    chat.headerMenu.hidden = !chat.conversationKey;
     headerMenu.close();
     chat.execLink.hidden = !chat.conversationKey;
     if (chat.conversationKey) {
@@ -264,11 +262,11 @@ export function mountConversation(chat) {
   function renameConversation() {
     if (!chat.conversationKey) return;
     const input = el("input", {
-      type: "text", class: "input", maxlength: 160, "aria-label": "Chat title",
+      type: "text", class: "input", maxlength: 160, "aria-label": t("Chat title"),
       value: chat.sessionCustomTitle || chat.sessionTitle || "",
     });
-    const save = el("button", { type: "submit", class: "btn btn-sm btn-primary" }, "Save");
-    const cancel = el("button", { type: "button", class: "btn btn-sm" }, "Cancel");
+    const save = el("button", { type: "submit", class: "btn btn-sm btn-primary" }, t("Save"));
+    const cancel = el("button", { type: "button", class: "btn btn-sm" }, t("Cancel"));
     const form = el("form", { class: "chat-rename-form", "data-editing": true }, input, save, cancel);
     const restore = () => { chat.titleWrap.replaceChildren(titleNode, parentLink); };
     cancel.addEventListener("click", restore);
@@ -413,13 +411,13 @@ export function mountConversation(chat) {
   // The selection a new chat opens with. A project's own settings win; otherwise the saved default alias. If that
   // alias has gone, nothing is chosen for the owner: no other alias, no Full approval, no leftover folder. Send stays
   // blocked (chat.defaultAliasProblem) until a picker or Preferences changes the selection.
-  const missingAliasMessage = (name) => `Default alias "${name}" is not available. Choose a model or update Preferences.`;
+  const missingAliasMessage = (name) => t`Default alias "${name}" is not available. Choose a model or update Preferences.`;
   chat.newChatSelection = function(settings) {
     chat.defaultAliasProblem = null;
     chat.newChatBaseline = null;
     const name = settings ? null : loadDefaultAlias();
     let selection;
-    if (!name) selection = chat.initialSelection(settings);
+    if (!name) selection = chat.initialSelection(settings, undefined, { fresh: true });
     else if (chat.catalog.aliases?.some((alias) => alias.name === name)) selection = chat.initialSelection({ alias: name });
     else {
       chat.defaultAliasProblem = missingAliasMessage(name);
@@ -470,11 +468,11 @@ export function mountConversation(chat) {
 
   chat.renderWelcome = function() {
     // A gone default is fixed in Preferences; with no default saved, the same dialog offers one.
-    const prefsLabel = !chat.openPreferences ? null : chat.defaultAliasProblem ? "Update Preferences"
-      : !loadDefaultAlias() && chat.catalog.aliases?.length ? "Choose a default alias" : null;
+    const prefsLabel = !chat.openPreferences ? null : chat.defaultAliasProblem ? t("Update Preferences")
+      : !loadDefaultAlias() && chat.catalog.aliases?.length ? t("Choose a default alias") : null;
     chat.messagesEl.replaceChildren(el("div", { class: "chat-empty" },
-      el("h2", { class: "chat-empty-title" }, "Start a conversation"),
-      isFresh(chat.config) && el("a", { class: "chat-empty-link", href: "#/start" }, "Set up Kotoyose first"),
+      el("h2", { class: "chat-empty-title" }, t("Start a conversation")),
+      isFresh(chat.config) && el("a", { class: "chat-empty-link", href: "#/start" }, t("Set up Kotoyose first")),
       prefsLabel && el("button", {
         type: "button", class: "chat-empty-link", onclick: (event) => chat.openPreferences(event?.currentTarget),
       }, prefsLabel),
@@ -610,6 +608,7 @@ export function mountConversation(chat) {
     if (Number.isInteger(firstOwned?.metadata?.queued) && !record.queued) {
       record.queued = firstOwned.metadata.queued;
     }
+    if (isBackgroundChild(firstOwned?.metadata)) record.backgroundChild = true;
     chat.turns = historicalTurns;
     for (let i = historicalEntries.length - 1; i >= 0; i -= 1) {
       const entry = historicalEntries[i];

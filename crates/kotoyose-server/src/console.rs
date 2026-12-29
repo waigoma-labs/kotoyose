@@ -119,9 +119,11 @@ impl Packed {
 const APP_BUNDLE: &str = "js/bundle/app.js";
 const PAGES_BUNDLE: &str = "js/bundle/pages.js";
 const CSS_BUNDLE: &str = "bundle.css";
+/// 日本語の表。まとめには入れず、日本語で表示するときに index.html が読む。
+const JAPANESE: &str = "js/lang/ja.js";
 
 /// 画面が読む、まとめたファイル。まとめられなければ `None` (元のファイルを配る)。
-static BUNDLES: LazyLock<Option<[(&str, Packed); 3]>> = LazyLock::new(|| {
+static BUNDLES: LazyLock<Option<[(&str, Packed); 4]>> = LazyLock::new(|| {
     let read = |path: &str| {
         ConsoleAssets::get(path).map(|file| String::from_utf8_lossy(&file.data).into_owned())
     };
@@ -129,11 +131,13 @@ static BUNDLES: LazyLock<Option<[(&str, Packed); 3]>> = LazyLock::new(|| {
         .inspect_err(|error| tracing::error!(%error, "bundling the Console failed"))
         .ok()?;
     let css = bundle::compact_css(&bundled_console_css()?);
+    let japanese = read(JAPANESE)?;
     const JS: &str = "application/javascript";
     Some([
         (APP_BUNDLE, Packed::new(JS, scripts.app)),
         (PAGES_BUNDLE, Packed::new(JS, scripts.pages)),
         (CSS_BUNDLE, Packed::new("text/css", css)),
+        (JAPANESE, Packed::new(JS, japanese)),
     ])
 });
 
@@ -352,6 +356,8 @@ pub async fn session_info(RequireAdmin(principal): RequireAdmin) -> Response {
             "user": principal.user,
             "expires_at": principal.expires_at.map(|time| time.to_rfc3339()),
             "auth": principal.scheme,
+            // Console は、sandbox の無い Host (Windows) で `isolated` を選択肢に出さない。
+            "sandbox": kotoyose_runtime::isolation::SUPPORTED,
         }),
     );
     insert_header(&mut response, CACHE_CONTROL, "no-store");

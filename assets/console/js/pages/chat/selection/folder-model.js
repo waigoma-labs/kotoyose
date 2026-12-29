@@ -1,12 +1,15 @@
 // フォルダピッカー用の DOM 非依存モデル。
 // B21: クライアント側の roots 判定は持たず、サーバーの browse 状態と最近のフォルダ一覧のみを扱う。
 
+import { newFolderPath } from "../../../core/folder-path.js";
+import { t } from "../../../core/i18n.js";
+
 const BROWSE_POLICY = Object.freeze({
   host: Object.freeze({ canBrowse: true, note: null }),
   child: Object.freeze({ canBrowse: true, note: null }),
   none: Object.freeze({ canBrowse: false, note: null }),
-  child_unsupported: Object.freeze({ canBrowse: false, note: "Update the Child to browse folders" }),
-  child_offline: Object.freeze({ canBrowse: false, note: "Child is offline" }),
+  child_unsupported: Object.freeze({ canBrowse: false, note: t("Update the Child to browse folders") }),
+  child_offline: Object.freeze({ canBrowse: false, note: t("Child is offline") }),
 });
 
 // 未知の外部 place.browse 値は UI を落とさず安全側 (参照不可・理由文言は捏造しない) に倒す。
@@ -107,7 +110,7 @@ const childName = (machine) => machine.slice("child:".length);
  * @returns {{ id: string, label: string, online: boolean, places: object[] }[]}
  */
 export function folderMachines(places = [], children = []) {
-  const machines = new Map([[HOST, { id: HOST, label: "This machine", online: true, places: [] }]]);
+  const machines = new Map([[HOST, { id: HOST, label: t("This machine"), online: true, places: [] }]]);
   for (const child of children ?? []) {
     if (!child?.name || child.revoked === true || child.status === "revoked") continue;
     const online = child.connected === true || child.status === "online";
@@ -238,23 +241,4 @@ export function folderDetail(place, path) {
     }
   }
   return shortenPath(String(path ?? ""), 32);
-}
-
-/** The path of a new folder named `name` inside `current`, keeping the separator style of `current`. */
-export function newFolderPath(current, name) {
-  const separator = /\\/.test(current) ? "\\" : "/";
-  return /[/\\]$/.test(current) ? current + name : current + separator + name;
-}
-
-/**
- * Create a folder in `current` and choose it for the chat at once. `create(path)` resolves to the created path; a
- * refusal from it, or from `choose`, rejects so the caller can keep its field open with the reason.
- * @returns {Promise<string|null>} the chosen path, or null when the name is empty
- */
-export async function createAndChooseFolder({ current, name, create, choose }) {
-  const trimmed = String(name ?? "").trim();
-  if (!trimmed) return null;
-  const { path } = await create(newFolderPath(current, trimmed));
-  await choose(path);
-  return path;
 }

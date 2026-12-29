@@ -9,6 +9,7 @@ import {
 import { api } from "../../core/api.js";
 import { icon } from "../../components/icons.js";
 import { el, svgEl } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { errorLine } from "../../components/states.js";
 import { mountSelectionRow } from "./composer-row.js";
@@ -38,7 +39,7 @@ function removeAttachment(chat, idx) {
 
 function attachmentChip(chat, item, idx) {
   const remove = el("button", {
-    type: "button", class: "chat-attach-remove", "aria-label": `Remove ${item.name}`,
+    type: "button", class: "chat-attach-remove", "aria-label": t`Remove ${item.name}`,
   }, "×");
   remove.addEventListener("click", () => removeAttachment(chat, idx));
   return el("span", { class: "chip chat-attach-chip" },
@@ -58,8 +59,8 @@ function syncFileConsent(chat) {
 /** The attach button, the file input, the attachment list; installs `chat.renderAttachments` and returns `addFiles` for paste / drop. */
 function buildAttachments(chat) {
   const list = el("div", { class: "chat-attachments", hidden: true });
-  const fileInput = el("input", { type: "file", multiple: true, hidden: true, "aria-label": "Attach files" });
-  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": "Attach files", title: "Attach files" },
+  const fileInput = el("input", { type: "file", multiple: true, hidden: true, "aria-label": t("Attach files") });
+  const button = el("button", { type: "button", class: "btn btn-sm chat-attach-btn", "aria-label": t("Attach files"), title: t("Attach files") },
     svgEl("svg", { width: 14, height: 14, viewBox: "0 0 16 16", "aria-hidden": "true", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", fill: "none" },
       svgEl("path", { d: "M8 3V13" }),
       svgEl("path", { d: "M3 8H13" })));
@@ -91,7 +92,7 @@ function buildAttachments(chat) {
       return chip.node;
     });
     const warn = hasUnsupportedImage
-      ? el("p", { class: "error small" }, `${info.driver} does not support image attachments. Switch model or remove images.`)
+      ? el("p", { class: "error small" }, t`${info.driver} does not support image attachments. Switch model or remove images.`)
       : null;
     const fileWarns = filesWarnings(chat).map((text) => el("p", { class: "error small" }, text));
     list.replaceChildren(...[el("div", { class: "chips" }, chips), warn, ...fileWarns].filter(Boolean));
@@ -142,9 +143,9 @@ function buildMessageInput(chat, addFiles) {
   chat.textarea = el("textarea", {
     class: "input chat-input",
     rows: 1,
-    placeholder: "Message…",
+    placeholder: t("Message…"),
     title: sendKeyHint(loadSendKey()),
-    "aria-label": "Message",
+    "aria-label": t("Message"),
   });
   // Called after the Preferences dialog saves a new send key, so the tooltip matches without a reload.
   chat.syncSendKeyHint = () => chat.textarea.setAttribute("title", sendKeyHint(loadSendKey()));
@@ -213,7 +214,7 @@ function buildMessageInput(chat, addFiles) {
       action: mode,
       blocked: mode === "send" ? cannotSend || !hasContent : cannotSend,
       forkOnSend, hasContent, queueBlocked,
-      sendBlocked: checking ? "checking whether the previous message arrived" : fileReason,
+      sendBlocked: checking ? t("checking whether the previous message arrived") : fileReason,
     });
     chat.sendAction = { mode, disabled: face.disabled };
     chat.stopShown = stopShownSince(chat.stopShown, { key: chat.conversationKey, mode, now: performance.now() });
@@ -365,8 +366,8 @@ export function mountComposer(chat) {
     const blocked = Boolean(chat.defaultAliasProblem);
     chat.defaultAliasProblem = null;
     // A target that cannot run Auto puts the approval back; the reason line says so instead of Send failing with 422.
-    const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog);
-    chat.approvalNote = fellBack ? { key: chat.conversationKey, text: `Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` } : null;
+    const { selection, fellBack } = settleAutoApproval(chat.selection, picked, chat.catalog, { fresh: !chat.conversationKey });
+    chat.approvalNote = fellBack ? { key: chat.conversationKey, text: t`Auto approval is off: ${AUTO_UNSUPPORTED.toLowerCase()}` } : null;
     const saved = applySelection(selection);
     if (blocked) {
       chat.syncSelectionRow();

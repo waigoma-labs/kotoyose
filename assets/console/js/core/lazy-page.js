@@ -2,6 +2,7 @@
 // wait for them.
 
 import { el } from "./dom.js";
+import { t } from "./i18n.js";
 import { forgetProgram } from "./service-worker.js";
 
 const LOADING_AFTER_MS = 300;
@@ -12,7 +13,7 @@ export function lazyPage(load, name) {
   return async (main, context) => {
     if (!page) {
       const slow = setTimeout(() => {
-        main.replaceChildren(el("p", { class: "loading", role: "status" }, "Loading…"));
+        main.replaceChildren(el("p", { class: "loading", role: "status" }, t("Loading…")));
       }, LOADING_AFTER_MS);
       try {
         page = await load();
@@ -20,8 +21,8 @@ export function lazyPage(load, name) {
         if (context.isCurrent?.() === false) return undefined;
         // No connection, or the Host was updated and no longer has the files of this Console.
         main.replaceChildren(el("div", { role: "alert" },
-          el("p", { class: "error" }, "Could not load this page. Check the connection, then reload."),
-          el("button", { type: "button", class: "btn btn-sm", onclick: () => forgetProgram().then(() => location.reload()) }, "Reload")));
+          el("p", { class: "error" }, t("Could not load this page. Check the connection, then reload.")),
+          el("button", { type: "button", class: "btn btn-sm", onclick: () => forgetProgram().then(() => location.reload()) }, t("Reload"))));
         return undefined;
       } finally {
         clearTimeout(slow);

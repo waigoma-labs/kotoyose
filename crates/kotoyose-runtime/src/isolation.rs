@@ -1,4 +1,8 @@
-use crate::{FileDirs, RuntimeError};
+use crate::{
+    FileDirs, RuntimeError,
+    cli_binary::{self, executable},
+    home, paths,
+};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -71,7 +75,7 @@ pub fn safe_env() -> BTreeMap<OsString, OsString> {
         })
         .collect()
 }
-/// symlink を解決した実パスで root 内のディレクトリであることを確認する。
+/// symlink を解決した実パスで root 内のディレクトリであることを確認する。返す実パスは `paths::simplified` の形。
 pub fn validate_cwd(cwd: &Path, roots: &[PathBuf]) -> Result<PathBuf, RuntimeError> {
     let actual = cwd.canonicalize()?;
     if !actual.is_dir()
@@ -84,8 +88,12 @@ pub fn validate_cwd(cwd: &Path, roots: &[PathBuf]) -> Result<PathBuf, RuntimeErr
             "cwd outside allowed roots".into(),
         ));
     }
-    Ok(actual)
+    Ok(paths::simplified(actual))
 }
+/// この OS に、Kotoyose が使える sandbox があるか。Windows には無い (`isolated` の場所も、上限が `Full` 未満の
+/// `start_command` の隔離も使えない)。`bwrap` が入っているかは見ない (`bwrap_available`)。
+pub const SUPPORTED: bool = !cfg!(windows);
+
 /// Linux bwrap の実行可否を検査する。
 pub fn bwrap_available() -> bool {
     cfg!(target_os = "linux")
@@ -105,9 +113,16 @@ pub fn landlock_available() -> bool {
 /// Windows の `.cmd` / `.bat` (npm の `codex.cmd` など) もパスのまま渡す。標準ライブラリが
 /// `cmd.exe /c` 経由にして引数をエスケープし、安全に渡せない引数は起動エラーにする。
 /// ここで `cmd.exe /C` を組むと、引数内の `&` などがコマンドとして実行される。
+/// Windows では、`claude` のような名前だけの指定を実際の場所に直し、npm の shim は中身を直接起動する (`cli_binary`)。
 pub(crate) fn command(binary: &str, args: &[String], cwd: Option<&str>) -> Command {
-    let mut cmd = Command::new(binary);
-    cmd.args(args)
+    let prefix = if cfg!(windows) {
+        cli_binary::command(&cli_binary::find(binary))
+    } else {
+        vec![binary.to_owned()]
+    };
+    let mut cmd = Command::new(&prefix[0]);
+    cmd.args(&prefix[1..])
+        .args(args)
         .env_clear()
         .envs(safe_env())
         .stdin(Stdio::piped())
@@ -279,8 +294,7 @@ pub fn isolated_command_in(
             cmd.arg("--ro-bind").arg(src).arg(dst);
         }
         let mut tools = std::collections::BTreeSet::new();
-        if let Some(home) = std::env::var_os("HOME") {
-            let home = PathBuf::from(home);
+        if let Some(home) = home::user_home() {
             for name in [
                 ".local/bin",
                 ".local/lib",
@@ -420,7 +434,7 @@ fn safe_executable_parent(path: &Path) -> bool {
     {
         return false;
     }
-    if let Some(home) = std::env::var_os("HOME").and_then(|h| PathBuf::from(h).canonicalize().ok())
+    if let Some(home) = home::user_home().and_then(|home| home.canonicalize().ok())
         && path.starts_with(&home)
     {
         // `.local/share/claude/versions` はネイティブ版 Claude Code の実体の置き場所 (認証は `~/.claude`)。
@@ -469,24 +483,15 @@ fn valid_mount_target(path: &Path) -> bool {
 }
 
 fn credential_directories() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = home::user_home() else {
         return Vec::new();
     };
-    let home = PathBuf::from(home);
     let home = home.canonicalize().unwrap_or(home);
     CREDENTIAL_DIRECTORIES
         .iter()
-        .chain(
-            [
-                ".config",
-                ".claude",
-                ".codex",
-                ".gemini",
-                ".local/share/kotoyose/child",
-            ]
-            .iter(),
-        )
+        .chain([".config", ".claude", ".codex", ".gemini"].iter())
         .map(|name| home.join(name))
+        .chain(home::state_dir().map(|state| state.join("child")))
         .collect()
 }
 
@@ -535,39 +540,29 @@ fn safe_directory_boundary(path: &Path) -> bool {
     let Ok(path) = path.canonicalize() else {
         return false;
     };
-    if path == Path::new("/")
+    // `/` か、Windows のドライブの root。
+    if path.parent().is_none()
         || path.join("master.key").exists()
         || path.join("child/host.secret").exists()
     {
         return false;
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = PathBuf::from(home);
-        let home = home.canonicalize().unwrap_or(home);
-        for forbidden in [
-            home.clone(),
-            home.join(".local"),
-            home.join(".local/share/kotoyose"),
-        ] {
-            if forbidden.starts_with(&path)
+    let home = home::user_home().map(|home| home.canonicalize().unwrap_or(home));
+    !home
+        .iter()
+        .flat_map(|home| [home.clone(), home.join(".local")])
+        .chain(home::state_dir())
+        .any(|forbidden| {
+            forbidden.starts_with(&path)
                 || forbidden.canonicalize().is_ok_and(|p| p.starts_with(&path))
-            {
-                return false;
-            }
-        }
-    }
-    true
+        })
 }
 
 /// cwd や認証ディレクトリのように書き込みを許し得る場所。tools は読み取り専用の公開に限る。
 fn safe_writable_directory(path: &Path) -> bool {
     safe_tool_directory(path)
         && path.canonicalize().is_ok_and(|path| {
-            std::env::var_os("HOME").is_none_or(|home| {
-                let home = PathBuf::from(home);
-                let home = home.canonicalize().unwrap_or(home);
-                !within_directory(&path, &home.join(".local/share/kotoyose/tools"))
-            })
+            home::state_dir().is_none_or(|state| !within_directory(&path, &state.join("tools")))
         })
 }
 
@@ -592,25 +587,7 @@ pub(crate) fn find_executable(binary: &str) -> Option<PathBuf> {
             .then(|| std::path::absolute(path).ok())
             .flatten();
     }
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|dir| dir.join(binary))
-            .find(|path| executable(path))
-            .and_then(|path| std::path::absolute(path).ok())
-    })
-}
-
-fn executable(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
+    cli_binary::path_executable(binary)
 }
 
 pub fn auth_directory(auth: &kotoyose_domain::AuthConfig) -> Option<&str> {
@@ -630,7 +607,7 @@ pub fn auth_directory(auth: &kotoyose_domain::AuthConfig) -> Option<&str> {
 ///   隔離でないときは `cwd` で直接起動する。
 /// - `root` は信頼する作業フォルダの実パス、`cwd` はその内側の実パス (呼び出し側が検査済み)。
 ///
-/// Unix の Host だけ。Child の実行器 (Windows を含む) は別に持つ。
+/// Unix だけ。Windows は `windows_process::spawn_powershell` を使う。
 pub fn shell_command(
     script: &str,
     root: &Path,

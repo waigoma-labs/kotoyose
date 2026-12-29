@@ -215,6 +215,20 @@ impl World {
         !unread.is_empty()
     }
 
+    async fn attention(&self) -> Value {
+        let response = build_router(self.state.clone())
+            .oneshot(
+                Request::get("http://localhost/admin/chat/attention")
+                    .header("x-kotoyose-admin", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
     async fn act(&self, action: &str) -> (u16, Value) {
         let response = build_router(self.state.clone())
             .oneshot(
@@ -289,6 +303,24 @@ async fn a_reset_hours_away_asks_first_and_waits_only_when_told() {
     world.tick(hours(49)).await;
     world.free(KEY).await;
     assert_eq!(world.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn the_chat_list_is_told_which_chats_wait_for_a_limit() {
+    let world = World::new();
+    world.resets_at(hours(2)).await;
+    world.stop_at_limit(KEY).await;
+    let view = world.attention().await;
+    assert_eq!(view["limits"][KEY]["state"], "waiting");
+    assert_eq!(
+        view["limits"][KEY],
+        world.state.delegation.limit_view(KEY),
+        "the same answer as the open chat's"
+    );
+    assert_eq!(view["running"], 0);
+    assert_eq!(view["counts"]["total"], 0, "nothing needs the owner");
+    world.act("cancel").await;
+    assert_eq!(world.attention().await["limits"], json!({}));
 }
 
 #[tokio::test]

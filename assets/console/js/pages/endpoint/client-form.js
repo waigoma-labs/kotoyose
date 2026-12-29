@@ -1,14 +1,15 @@
 // Connect other apps: create / edit form for one app (a client in the settings file).
 
-import { api } from "../../core/api.js";
+import { api, hostHasSandbox } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { checkRow, checkbox, field, selectInput, textInput } from "../../components/form.js";
 import { confirmButton } from "../../components/confirm.js";
 import { errorLine } from "../../components/states.js";
 import { modelsField, placesField, workspaceDirsField } from "./client-fields.js";
 import { CLIENT_NAME_RE, SURFACE_OPTIONS, clientHash } from "./model.js";
 
-const EMPTY_CLIENT = { name: "", aliases: [], places: ["isolated"], max_surface: null, workspace_roots: [], active_keys: [] };
+const emptyClient = () => ({ name: "", aliases: [], places: [hostHasSandbox() ? "isolated" : "local"], max_surface: null, workspace_roots: [], active_keys: [] });
 
 /** Delete button for an existing client; disabled (with the reason) while active API keys are bound to it. */
 function deleteClientControl(client, { status, tracker, setBusy }) {
@@ -16,15 +17,15 @@ function deleteClientControl(client, { status, tracker, setBusy }) {
   if (activeKeys.length > 0) {
     const button = el("button", {
       class: "btn btn-quiet-danger", type: "button", disabled: true,
-      title: `Still has a key: ${activeKeys.join(", ")}`,
-    }, "Remove app");
+      title: t`Still has a key: ${activeKeys.join(", ")}`,
+    }, t("Remove app"));
     const hint = el("span", { class: "hint" },
-      `To remove this app, stop its key${activeKeys.length === 1 ? "" : "s"} first (${activeKeys.join(", ")}).`);
+      t`To remove this app, stop its key${activeKeys.length === 1 ? "" : "s"} first (${activeKeys.join(", ")}).`);
     return { button, hint };
   }
   const button = confirmButton({
-    label: "Remove app",
-    confirmLabel: "Confirm remove",
+    label: t("Remove app"),
+    confirmLabel: t("Confirm remove"),
     status,
     setBusy,
     onConfirm: async () => {
@@ -57,30 +58,30 @@ function buildPayload(existing, controls) {
  */
 export function clientForm(config, existing, enrolled, refresh, tracker) {
   const isNew = existing === null;
-  const start = existing || EMPTY_CLIENT;
+  const start = existing || emptyClient();
   const status = errorLine("");
 
   const name = textInput(start.name, {
-    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "notes-app", "aria-label": "Name",
+    required: true, pattern: CLIENT_NAME_RE.source, placeholder: "notes-app", "aria-label": t("Name"),
   }, { mono: false });
   const controls = {
     models: modelsField(config, start.aliases, () => tracker.markDirty()),
     places: placesField(start, enrolled),
     surface: selectInput(start.max_surface || "read", SURFACE_OPTIONS.map(([value, label]) => ({ value, label })),
-      { "aria-label": "What it can do" }),
-    allowFull: checkbox(start.allow_full, { "aria-label": "Allow everything" }),
+      { "aria-label": t("What it can do") }),
+    allowFull: checkbox(start.allow_full, { "aria-label": t("Allow everything") }),
     workspaces: workspaceDirsField(start.workspace_roots),
   };
 
   const noLimits = el("div", { class: "field wide" },
-    el("span", { class: "field-label" }, "No limits"),
-    checkRow(controls.allowFull, "Allow everything", el("span", { class: "muted small" }, "Required for “Everything”")));
+    el("span", { class: "field-label" }, t("No limits")),
+    checkRow(controls.allowFull, t("Allow everything"), el("span", { class: "muted small" }, t("Required for “Everything”"))));
   // Only the widest choice needs it; one that is on stays in sight.
   const syncLimits = () => { noLimits.hidden = controls.surface.value !== "full" && !controls.allowFull.checked; };
   controls.surface.addEventListener("change", syncLimits);
   syncLimits();
 
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? "Add app" : "Save");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, isNew ? t("Add app") : t("Save"));
   const remove = isNew ? null : deleteClientControl(start, { status, tracker, setBusy: (busy) => { save.disabled = busy; } });
 
   const submit = async (event) => {
@@ -88,7 +89,7 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
     status.textContent = "";
     const clientName = isNew ? name.value.trim() : start.name;
     if (!CLIENT_NAME_RE.test(clientName)) {
-      status.textContent = "Use lowercase letters, digits and hyphens for the name, starting with a letter or digit.";
+      status.textContent = t("Use lowercase letters, digits and hyphens for the name, starting with a letter or digit.");
       return;
     }
     save.disabled = true;
@@ -108,10 +109,10 @@ export function clientForm(config, existing, enrolled, refresh, tracker) {
   const form = el("form", { class: "form", onsubmit: submit },
     el("div", { class: "form-grid" },
       // An app keeps its name, which is the title of the panel.
-      isNew ? field("Name", name, { wide: true, hint: el("span", { class: "hint" }, "Lowercase letters, digits and hyphens.") }) : null,
+      isNew ? field(t("Name"), name, { wide: true, hint: el("span", { class: "hint" }, t("Lowercase letters, digits and hyphens.")) }) : null,
       controls.models.node,
       controls.places.node,
-      field("What it can do", controls.surface),
+      field(t("What it can do"), controls.surface),
       noLimits,
       controls.workspaces.node),
     status,

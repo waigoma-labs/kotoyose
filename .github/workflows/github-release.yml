@@ -154,14 +154,15 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           test "$TAG" = "v$version"
           scripts/build-child-installer.sh
-          xvfb-run -a scripts/test-child-installer-wine.sh "dist/KotoyoseChild-Setup-$version.exe"
+          xvfb-run -a scripts/test-child-installer-wine.sh "dist/Kotoyose-Setup-$version.exe"
+          scripts/test-host-installer-wine.sh "dist/Kotoyose-Setup-$version.exe"
       - name: Attach artifacts and checksums
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          installer="dist/KotoyoseChild-Setup-${TAG#v}.exe"
+          installer="dist/Kotoyose-Setup-${TAG#v}.exe"
           (cd dist && sha256sum --check "${installer##*/}.sha256")
           # The .json offer lets hosts publish the package to children without rebuilding its metadata.
           gh release upload "$TAG" "$installer" "$installer.sha256" "$installer.json" --repo "$GITHUB_REPOSITORY" --clobber

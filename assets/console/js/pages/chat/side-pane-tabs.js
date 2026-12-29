@@ -3,6 +3,7 @@
 
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { summaryLabel, tabForKey } from "./side-pane-model.js";
 
 export const tabId = (panelId) => `chat-side-tab-${panelId}`;
@@ -19,12 +20,12 @@ export function paintParts(target, parts) {
  */
 export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch = () => {} }) {
   const byId = (id) => panels.find((panel) => panel.id === id);
-  const list = el("div", { class: "chat-side-tablist", role: "tablist", "aria-label": "Open panels", "aria-orientation": "horizontal" });
+  const list = el("div", { class: "chat-side-tablist", role: "tablist", "aria-label": t("Open panels"), "aria-orientation": "horizontal" });
   const addButton = el("button", {
-    type: "button", class: "chat-quiet-icon chat-side-add", title: "Open panel", "aria-label": "Open panel",
+    type: "button", class: "chat-quiet-icon chat-side-add", title: t("Open panel"), "aria-label": t("Open panel"),
     "aria-haspopup": "menu", "aria-expanded": "false",
   }, icon("plus"));
-  const menu = el("div", { class: "chat-side-menu", role: "menu", "aria-label": "Open panel", hidden: true });
+  const menu = el("div", { class: "chat-side-menu", role: "menu", "aria-label": t("Open panel"), hidden: true });
   const add = el("div", { class: "chat-side-add-wrap" }, addButton, menu);
   const node = el("div", { class: "chat-side-tabs" }, list, add);
 
@@ -49,7 +50,7 @@ export function mountSidePaneTabs({ panels, onSelect, onClose, onOpen, onTouch =
     // The x is part of the tab visually but not an element of its own: a button inside a tab (or in a tablist) is invalid
     // ARIA, so it is a pointer-only, hidden-from-AT target. The keyboard closes the tab with Delete (see keyOnTab).
     const close = el("span", {
-      class: "chat-side-tab-close", "aria-hidden": "true", title: `Close ${panel.label}`,
+      class: "chat-side-tab-close", "aria-hidden": "true", title: t`Close ${panel.label}`,
       onclick: (event) => {
         event.stopPropagation?.();
         onClose(panel.id);

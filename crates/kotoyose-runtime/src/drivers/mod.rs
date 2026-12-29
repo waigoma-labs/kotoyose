@@ -151,7 +151,16 @@ async fn ask(
     let Some(approvals) = &req.approvals else {
         return Ok(None);
     };
-    let (event, pending) = approvals.request(id, title, kind)?;
+    answered(approvals, tx, id, approvals.request(id, title, kind)?).await
+}
+
+/// 登録した要求を利用者へ出し、答えを待つ。
+async fn answered(
+    approvals: &TurnApprovals,
+    tx: &mpsc::Sender<TurnEvent>,
+    id: &str,
+    (event, pending): (TurnEvent, crate::approvals::PendingApproval),
+) -> Result<Option<ApprovalDecision>, RuntimeError> {
     tx.send(event).await.map_err(|_| RuntimeError::Cancelled)?;
     let (answer, timed_out) = pending.wait_outcome().await?;
     // 助言者を通った要求なら、利用者の答えを助言者へ知らせる (記録用)。
@@ -263,6 +272,9 @@ pub const COMMAND_TITLE_CWD_OPEN: &str = "  (in ";
 /// 承認の title の、Child で動かす印の前置き。`cap_tool_event` が見分ける。
 pub const COMMAND_TITLE_PLACE_OPEN: &str = "  [on Child ";
 
+/// 承認の title の、sandbox の無い Host で動かす印。`cap_tool_event` が見分ける。
+pub const COMMAND_TITLE_UNSANDBOXED: &str = "  [no sandbox]";
+
 /// title に載せる Child の名前の長さの上限 (文字数)。
 const COMMAND_TITLE_PLACE_CHARS: usize = 64;
 
@@ -315,6 +327,29 @@ pub fn child_command_approval_title(
     title
 }
 
+/// sandbox の無い Host で、上限が `Full` 未満の turn の `start_command` を許すか決める。Child と同じ規則で、
+/// 承認が唯一の歯止めなので毎回利用者に尋ねる (セッション許可も助言者の許可も使わず、答えもセッション許可にしない)。
+/// team limit が断る分類は、尋ねずに断る。
+async fn unsandboxed_command_permission(
+    req: &TurnRequest,
+    approvals: &TurnApprovals,
+    tx: &mpsc::Sender<TurnEvent>,
+    id: &str,
+    title: &str,
+) -> Result<ToolDecision, RuntimeError> {
+    if matches!(req.approval, TurnApproval::Policy(_))
+        && approvals.over_team_limit(ToolClass::Execute)
+    {
+        return Ok(ToolDecision::of(false));
+    }
+    let title = format!("{title}{COMMAND_TITLE_UNSANDBOXED}");
+    let request = approvals.request_once(id, &title, "execute")?;
+    Ok(ToolDecision::of(matches!(
+        answered(approvals, tx, id, request).await?,
+        Some(ApprovalDecision::AllowOnce | ApprovalDecision::AllowForSession)
+    )))
+}
+
 /// `start_command` の承認。許可したら、サーバーが起動の前に照合する札 (`TurnApprovals`) を残す。
 /// 札は命令と cwd の hash を持つので、承認したものと違うコマンド・cwd は動かない。
 ///
@@ -353,8 +388,18 @@ pub(crate) async fn command_permission(
     if let Some(cwd) = crate::approvals::explicit_cwd(cwd) {
         input["cwd"] = serde_json::json!(cwd);
     }
-    let decision =
-        permission_decision(req, tx, id, &title, "execute", ToolInput::new(Some(&input))).await?;
+    let unsandboxed = req.approvals.as_deref().filter(|approvals| {
+        approvals.unsandboxed_commands()
+            && req.approval.execute_asks()
+            && req.approval.ceiling() < Surface::Full
+    });
+    let decision = match unsandboxed {
+        Some(approvals) => unsandboxed_command_permission(req, approvals, tx, id, &title).await?,
+        None => {
+            permission_decision(req, tx, id, &title, "execute", ToolInput::new(Some(&input)))
+                .await?
+        }
+    };
     if decision.allowed()
         && let (Some(command), Some(approvals)) = (command, &req.approvals)
     {
@@ -642,7 +687,11 @@ pub fn cap_tool_event(event: &mut TurnEvent) {
         // (長い命令で、後ろの cwd が見えなくならないようにする)。
         TurnEvent::PermissionRequest { title, .. } => {
             if let Some(rest) = title.strip_prefix(COMMAND_TITLE_PREFIX) {
-                // 末尾の「Child で動かす」印は、命令・cwd と別に残す (長い命令で消えないようにする)。
+                // 末尾の印 (sandbox が無い・Child で動かす) は、命令・cwd と別に残す (長い命令で消えないようにする)。
+                let (rest, unsandboxed) = match rest.strip_suffix(COMMAND_TITLE_UNSANDBOXED) {
+                    Some(rest) => (rest, COMMAND_TITLE_UNSANDBOXED),
+                    None => (rest, ""),
+                };
                 let (rest, place) = match rest.rsplit_once(COMMAND_TITLE_PLACE_OPEN) {
                     Some((head, place)) if place.ends_with(']') => (head, Some(place)),
                     _ => (rest, None),
@@ -660,6 +709,7 @@ pub fn cap_tool_event(event: &mut TurnEvent) {
                 if let Some(place) = place {
                     capped.push_str(&format!("{COMMAND_TITLE_PLACE_OPEN}{place}"));
                 }
+                capped.push_str(unsandboxed);
                 *title = capped;
             }
         }

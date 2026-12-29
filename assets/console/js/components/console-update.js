@@ -3,6 +3,7 @@
 // offers it. The attention poll says which Console the Host serves (`seen`).
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { hasUnsavedWork } from "../core/unsaved.js";
 import { forgetProgram } from "../core/service-worker.js";
 import { confirmDialog } from "./confirm.js";
@@ -30,7 +31,7 @@ export function createConsoleUpdate({
 
   const text = el("span", { class: "update-notice-text", role: "status" });
   const node = el("div", { class: "update-notice", hidden: true }, text,
-    el("button", { type: "button", class: "btn btn-sm update-notice-restart", onclick: ask }, "Reload"));
+    el("button", { type: "button", class: "btn btn-sm update-notice-restart", onclick: ask }, t("Reload")));
 
   function go() {
     if (reloading) return;
@@ -40,10 +41,10 @@ export function createConsoleUpdate({
 
   async function ask() {
     if (unsaved() && !(await confirm({
-      title: "Reload the Console?",
-      message: "Text, attachments and edits in this window that are not sent or saved will be lost. Turns already running keep going.",
-      confirmLabel: "Reload",
-      cancelLabel: "Not now",
+      title: t("Reload the Console?"),
+      message: t("Text, attachments and edits in this window that are not sent or saved will be lost. Turns already running keep going."),
+      confirmLabel: t("Reload"),
+      cancelLabel: t("Not now"),
     }))) return;
     go();
   }
@@ -70,7 +71,7 @@ export function createConsoleUpdate({
       served = version;
       stale = version !== running;
       node.hidden = !stale;
-      const words = stale ? "Console updated" : "";
+      const words = stale ? t("Console updated") : "";
       if (text.textContent !== words) text.textContent = words;
       settle();
     },

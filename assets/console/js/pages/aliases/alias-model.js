@@ -1,12 +1,13 @@
 // Alias forms: the Flat form (one connection and model) and Compose from parts (a model, a toolset and a named place
 // from the library). DOM-free: the form renders these values and saves the bodies built here.
 
+import { t } from "../../core/i18n.js";
 import { orNull } from "../library-components/component-model.js";
 
 /** The two forms an alias can be edited in. */
 export const ALIAS_FORMS = Object.freeze([
-  Object.freeze({ value: "compose", label: "A toolset" }),
-  Object.freeze({ value: "flat", label: "Its own list" }),
+  Object.freeze({ value: "compose", label: t("A toolset") }),
+  Object.freeze({ value: "flat", label: t("Its own list") }),
 ]);
 
 /** The form a saved alias opens in: Compose when it holds a compose reference, Flat otherwise. */

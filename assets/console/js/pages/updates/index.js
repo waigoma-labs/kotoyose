@@ -1,5 +1,7 @@
 import { api } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
+import { differs, waitForRestart } from "../../core/restart.js";
 import { pageHeader } from "../../components/page.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { settingList } from "../../components/setting-row.js";
@@ -21,11 +23,7 @@ const actions = {
 const updateStarts = new Set(["apply", "interrupt"]);
 const restartStarts = new Set(["restart", "restartInterrupt"]);
 
-function differs(before, after) {
-  return Boolean(before && after && before !== after);
-}
-
-export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
+export function renderUpdates(main, { title = t("Updates"), refreshHost } = {}) {
   const body = el("div", {}, settingList(loadingState()));
   main.append(pageHeader({ title }), body);
   let active = true;
@@ -42,7 +40,7 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
     preservingFocus(body, () => body.replaceChildren(view
       ? updatesList(view, run, actionInFlight, requestError)
       : settingList(errorState(requestError,
-        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, "Try again")))));
+        el("button", { class: "btn", type: "button", disabled: Boolean(pollController), onclick: () => load() }, t("Try again"))))));
   }
 
   function reload() {
@@ -54,30 +52,10 @@ export function renderUpdates(main, { title = "Updates", refreshHost } = {}) {
 
   function reconnect(previous) {
     healthController = new AbortController();
-    let failed = false;
-    async function probe() {
-      let ok = false;
-      let health;
-      try {
-        const response = await fetch("/health", {
-          cache: "no-store", credentials: "omit", signal: healthController.signal,
-        });
-        ok = response.ok;
-        if (ok) health = await response.json?.();
-      } catch {
-        // A disconnected host counts as a failed health probe.
-      }
-      if (!active || healthController.signal.aborted) return;
-      // A quick restart can fall between two probes, so a new process id counts too.
-      if (ok && (failed || differs(previous?.version, health?.version) || differs(previous?.instance, health?.instance))) {
-        reload();
-        return;
-      }
-      failed ||= !ok;
-      timer = setTimeout(probe, pollInterval);
-    }
     reloadTimer = setTimeout(reload, restartTimeout);
-    void probe();
+    void waitForRestart(previous, healthController.signal).then((restarted) => {
+      if (restarted) reload();
+    });
   }
 
   async function load({ action, actionError } = {}) {

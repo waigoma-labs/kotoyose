@@ -8,6 +8,7 @@ import { openImageLightbox } from "../../components/image-lightbox.js";
 import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { icon } from "../../components/icons.js";
 import { renderMarkdown } from "../../components/markdown.js";
 import { languageForPath, tokenize, tokensByLine } from "../../components/syntax-highlight.js";
@@ -20,14 +21,14 @@ import {
 /** Height of one unwrapped text line in px (chat-side-pane.css); a wrapped line is a multiple of it. */
 export const FILE_LINE_HEIGHT = 18;
 
-const MODE_OPTIONS = [{ value: FILE_MODE.PREVIEW, label: "Preview", icon: "eye" }, { value: FILE_MODE.CODE, label: "Code", icon: "code" }];
+const MODE_OPTIONS = [{ value: FILE_MODE.PREVIEW, label: t("Preview"), icon: "eye" }, { value: FILE_MODE.CODE, label: t("Code"), icon: "code" }];
 /** What the copy button shows: its resting icon, then how the copy went for a moment. */
-const COPY_LOOK = Object.freeze({ idle: ["copy", "Copy path"], done: ["check", "Copied"], failed: ["close", "Copy failed"] });
+const COPY_LOOK = Object.freeze({ idle: ["copy", t("Copy path")], done: ["check", t("Copied")], failed: ["close", t("Copy failed")] });
 
 const BODY_NOTES = Object.freeze({
-  loading: "Loading…",
-  binary: "Binary file — not shown",
-  blank: "This file is empty.",
+  loading: t("Loading…"),
+  binary: t("Binary file — not shown"),
+  blank: t("This file is empty."),
 });
 
 /**
@@ -75,7 +76,7 @@ export function mountFilePanel({
 
   function header() {
     const path = state.data?.path ?? state.path;
-    const copyButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-copy", "aria-label": "Copy path" });
+    const copyButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-copy", "aria-label": t("Copy path") });
     const showCopy = (look) => {
       const [name, title] = COPY_LOOK[look];
       copyButton.title = title;
@@ -90,7 +91,7 @@ export function mountFilePanel({
     });
     const size = state.status === FILE_STATUS.LOADED ? sizeLabel(state.data) : "";
     const toggle = viewKind(state) === "text" && hasPreview(state.path)
-      ? el("div", { class: "chat-file-modes", role: "group", "aria-label": "View" }, MODE_OPTIONS.map((option) => {
+      ? el("div", { class: "chat-file-modes", role: "group", "aria-label": t("View") }, MODE_OPTIONS.map((option) => {
         const button = el("button", {
           type: "button", class: "btn btn-icon chat-file-btn", title: option.label, "aria-label": option.label,
           "aria-pressed": String(option.value === mode),
@@ -104,7 +105,7 @@ export function mountFilePanel({
       }))
       : null;
     if (canDownload(state)) {
-      downloadButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-download", title: "Download", "aria-label": "Download" },
+      downloadButton = el("button", { type: "button", class: "btn btn-icon chat-file-btn chat-file-download", title: t("Download"), "aria-label": t("Download") },
         icon("download", { size: 16 }));
       downloadButton.addEventListener("click", download);
       downloadNote = el("p", { class: "error chat-file-error", role: "alert" });
@@ -120,7 +121,7 @@ export function mountFilePanel({
   }
 
   function scrollArea(className, ...children) {
-    return el("div", { class: className, tabindex: "0", role: "region", "aria-label": `Contents of ${fileName(state.path)}` }, ...children);
+    return el("div", { class: className, tabindex: "0", role: "region", "aria-label": t`Contents of ${fileName(state.path)}` }, ...children);
   }
 
   /** One row per line (number + coloured text), so a long line wraps under its own number and a marked line is its row. */
@@ -156,7 +157,7 @@ export function mountFilePanel({
   function imageView() {
     const image = el("img", { class: "chat-file-image", src: api.placeFileImageUrl(state.place, state.path), alt: fileName(state.path) });
     const open = el("button", {
-      type: "button", class: "chat-file-image-open", "aria-label": `Enlarge ${image.getAttribute("alt")}`,
+      type: "button", class: "chat-file-image-open", "aria-label": t`Enlarge ${image.getAttribute("alt")}`,
       onclick: () => openImageLightbox(image.getAttribute("src"), image.getAttribute("alt")),
     }, image);
     const view = scrollArea("chat-file-scroll chat-file-preview", open);

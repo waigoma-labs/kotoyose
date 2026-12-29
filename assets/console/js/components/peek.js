@@ -3,6 +3,7 @@
 import { dot } from "./badge.js";
 import { confirmDialog } from "./confirm.js";
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { keepsUnsaved } from "../core/unsaved.js";
 
 const CLOSE_TRANSITION_MS = 220;
@@ -73,8 +74,8 @@ function createResizeHandle(panel) {
     class: "peek-resize",
     role: "separator",
     "aria-orientation": "vertical",
-    "aria-label": "Resize panel",
-    title: "Drag to resize (double-click to reset)",
+    "aria-label": t("Resize panel"),
+    title: t("Drag to resize (double-click to reset)"),
     tabindex: "0",
   });
   const sync = (width) => {
@@ -291,10 +292,10 @@ keepsUnsaved(isPeekDirty);
 export function confirmDiscardChanges() {
   if (!isPeekDirty()) return Promise.resolve(true);
   return confirmDialog({
-    title: "Discard unsaved changes?",
-    message: "This panel has edits that are not saved yet. Leaving it throws them away.",
-    confirmLabel: "Discard changes",
-    cancelLabel: "Keep editing",
+    title: t("Discard unsaved changes?"),
+    message: t("This panel has edits that are not saved yet. Leaving it throws them away."),
+    confirmLabel: t("Discard changes"),
+    cancelLabel: t("Keep editing"),
   });
 }
 
@@ -377,7 +378,7 @@ export function updatePeekBadge(badge) {
 }
 
 /** Collapsible <details> disclosure for edit forms inside a peek. Opens automatically on invalid input. */
-export function createSettingsDisclosure({ title = "Settings", open = true, content, form = null } = {}) {
+export function createSettingsDisclosure({ title = t("Settings"), open = true, content, form = null } = {}) {
   const summary = el("summary", { class: "peek-details-summary" },
     el("span", { class: "sub-title" }, title));
   const details = el("details", { class: "sub-section peek-details", open: Boolean(open) }, summary);
@@ -480,8 +481,8 @@ export function openPeek({ title, subtitle = null, titleMono = false, badge = nu
   const closeBtn = inline ? null : el("button", {
     class: "btn btn-sm peek-close",
     type: "button",
-    "aria-label": "Close panel",
-    title: "Close (Esc)",
+    "aria-label": t("Close panel"),
+    title: t("Close (Esc)"),
   }, "×");
   const closeBar = inline ? null : el("div", { class: "peek-close-bar" });
   const bodyEl = el("div", { class: "peek-body detail-body" });

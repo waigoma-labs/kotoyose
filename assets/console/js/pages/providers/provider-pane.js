@@ -1,5 +1,6 @@
-import { encodeSegment } from "../../core/api.js";
+import { encodeSegment, placementChoices } from "../../core/api.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { connectionHash } from "../../components/provider-connections.js";
 import { cliVersionLabel } from "../../components/provider-badges.js";
@@ -26,10 +27,10 @@ function driverDetails(provider, driver, { install, version, places, routes }) {
       cliVersionLabel(install?.cli_version || version)),
     install?.cli_binary ? el("span", { class: "small mono" }, install.cli_binary) : null,
     install ? el("p", { class: "hint" },
-      install.installed ? "Installed" : "Not installed",
-      install.available ? " · Available" : " · Unavailable") : null,
-    places.length ? el("p", { class: "hint" }, `Places: ${places.join(", ")}`) : null,
-    routes.length ? el("div", { class: "stack" }, el("h4", {}, "Aliases using this driver"),
+      install.installed ? t("Installed") : t("Not installed"),
+      install.available ? t(" · Available") : t(" · Unavailable")) : null,
+    places.length ? el("p", { class: "hint" }, t`Places: ${placementChoices(places).join(", ")}`) : null,
+    routes.length ? el("div", { class: "stack" }, el("h4", {}, t("Aliases using this driver")),
       routes.map(([name, route]) =>
         el("div", { class: "sub-card-head" },
           el("a", { class: "mono", href: `#/aliases/${encodeSegment(name)}` }, name),
@@ -40,24 +41,24 @@ function driverDetails(provider, driver, { install, version, places, routes }) {
 function hostSection(entry, error) {
   if (!entry.drivers.size && !entry.tools.length) return null;
   return el("section", { class: "provider-pane-section" },
-    el("h3", { class: "sub-title" }, "On this host"),
+    el("h3", { class: "sub-title" }, t("On this host")),
     error ? errorLine(error.message) : null,
     [...entry.drivers].map(([driver, details]) => driverDetails(entry.id, driver, details)),
     entry.tools.map((tool) =>
       el("div", { class: "sub-card" },
         el("div", { class: "sub-card-head" },
-          el("span", { class: "small" }, "Managed CLI"),
+          el("span", { class: "small" }, t("Managed CLI")),
           cliVersionLabel(tool.binary_version)),
         el("span", { class: "small mono" }, tool.path || tool.profile),
-        el("span", { class: "hint" }, tool.installed ? "Installed" : "Not installed"))));
+        el("span", { class: "hint" }, tool.installed ? t("Installed") : t("Not installed")))));
 }
 
 export function renderProviderPane(pane, entry, ctx) {
   const { id, product, vendor } = entry;
-  const check = el("button", { class: "btn btn-sm", type: "button", onclick: () => ctx.checkProvider(id) }, "Check now");
+  const check = el("button", { class: "btn btn-sm", type: "button", onclick: () => ctx.checkProvider(id) }, t("Check now"));
   const menu = moreMenu([
-    { label: "Move up", disabled: () => !ctx.canMove(id, -1), onSelect: () => ctx.move(id, -1) },
-    { label: "Move down", disabled: () => !ctx.canMove(id, 1), onSelect: () => ctx.move(id, 1) },
+    { label: t("Move up"), disabled: () => !ctx.canMove(id, -1), onSelect: () => ctx.move(id, -1) },
+    { label: t("Move down"), disabled: () => !ctx.canMove(id, 1), onSelect: () => ctx.move(id, 1) },
   ]);
   const program = el("p", { class: "hint" });
   const name = el("h2", { class: "editor-name" }, product);
@@ -71,9 +72,9 @@ export function renderProviderPane(pane, entry, ctx) {
   const host = el("div", { class: "provider-host" });
   pane.append(head,
     el("section", { class: "provider-pane-section" },
-      el("h3", { class: "sub-title" }, "Connections"),
+      el("h3", { class: "sub-title" }, t("Connections")),
       rows,
-      el("a", { class: "btn btn-sm provider-add", href: connectionHash(NEW_CONNECTION, id) }, "+ New connection")),
+      el("a", { class: "btn btn-sm provider-add", href: connectionHash(NEW_CONNECTION, id) }, t("+ New connection"))),
     host);
   head.classList.add("provider-pane-header");
 
@@ -85,14 +86,14 @@ export function renderProviderPane(pane, entry, ctx) {
       const newProgram = providerProgram(next) || "";
       if (program.textContent !== newProgram) program.textContent = newProgram;
       check.disabled = Boolean(checking) || !next.connections.length;
-      check.textContent = checking === id ? "Checking…" : "Check now";
+      check.textContent = checking === id ? t("Checking…") : t("Check now");
       const items = next.connections.map(({ id, authLabel, keySource, via, on, badge }) =>
         ({ id, authLabel, keySource, via, on: on || "local", badge }));
       const nextRows = JSON.stringify(items);
       if (rowSignature !== nextRows) {
         rowSignature = nextRows;
         preservingFocus(rows, () => rows.replaceChildren(...(items.length ? items.map((item) => connectionRow(id, item))
-          : [emptyState("No connections yet.")])));
+          : [emptyState(t("No connections yet."))])));
       }
       const nextHost = JSON.stringify([[...next.drivers], next.tools, machineError?.message]);
       if (hostSignature !== nextHost) {

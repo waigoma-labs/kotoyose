@@ -58,6 +58,26 @@ if (matchMedia("(min-width: 641px) and (pointer: fine)").matches && !navigator.c
   </section>
 </main>
 <script>
+{
+  // The language of the page: the one chosen in Settings > General on this device, or else the browser's (js/core/i18n.js).
+  let chosen = null;
+  try { chosen = localStorage.getItem("kotoyose.language"); } catch { /* blocked storage */ }
+  if (chosen === "ja" || (chosen !== "en" && /^ja\b/i.test(navigator.language))) {
+    const texts = {
+      "Sign in — Kotoyose Console": "ログイン — Kotoyose Console",
+      "Sign in": "ログイン",
+      "Username": "ユーザー名",
+      "Password": "パスワード",
+      "Keep me signed in on this device": "この端末ではログインしたままにする",
+      "Invalid username or password.": "ユーザー名かパスワードが違います。",
+      "Authentication is disabled (KOTOYOSE_TOKEN is unset).": "認証が無効になっています (KOTOYOSE_TOKEN が未設定です)。",
+    };
+    document.documentElement.lang = "ja";
+    for (const node of [document.querySelector("title"), ...document.querySelectorAll("h1, span, p, button")]) {
+      node.textContent = texts[node.textContent] ?? node.textContent;
+    }
+  }
+}
 // The URL fragment (#/providers) never reaches the server, so carry it into `next` here.
 (function () {
   var field = document.querySelector('input[name="next"]');

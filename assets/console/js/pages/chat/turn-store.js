@@ -2,6 +2,7 @@
 // Pure DOM-free module: delegates frame reduction to ./turn-reducer.js and SSE transport to ./turn-transport.js.
 
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { seenTracker } from "../../core/seen.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { derivePromptTitle } from "./helpers.js";
@@ -156,13 +157,13 @@ async function requestCancel(entry) {
   emitAll(key);
   try {
     const response = await api.cancelTurn(turnId, entry.cancelOrigin);
-    if (response?.cancelled === false) throw new Error("Could not stop the turn");
+    if (response?.cancelled === false) throw new Error(t("Could not stop the turn"));
     return response;
   } catch (err) {
     entry.cancelSent = false;
     entry.cancelRequested = false;
     entry.record.cancelling = false;
-    entry.record.cancelError = err?.message || "Could not stop turn";
+    entry.record.cancelError = err?.message || t("Could not stop turn");
     emitAll(key);
     throw err;
   }
@@ -177,10 +178,10 @@ function executeEffects(entry, effects) {
       maybeNotifyBackground(
         record,
         effect.question ? "question" : "approval",
-        effect.question ? `Question from ${record.resolvedModel || record.model || "the agent"}` : "Approval required",
+        effect.question ? t`Question from ${record.resolvedModel || record.model || t("the agent")}` : t("Approval required"),
         effect.question
-          ? notificationSubject(record, "The agent has a question")
-          : effect.title || notificationSubject(record, "Tool approval needed"),
+          ? notificationSubject(record, t("The agent has a question"))
+          : effect.title || notificationSubject(record, t("Tool approval needed")),
         `approval:${effect.requestId}`,
       );
     } else if (effect.type === "notify_failed") {
@@ -190,7 +191,7 @@ function executeEffects(entry, effects) {
       maybeNotifyBackground(
         record,
         "failed",
-        "Turn failed",
+        t("Turn failed"),
         effect.message,
         `failed:${record.turnId || record.conversationKey}`,
       );
@@ -229,8 +230,8 @@ function startStream(entry, openInitial) {
       if (visible) {
         markRecordRead(entry.record);
       } else {
-        const preview = (entry.record.text || "").trim().slice(0, 140) || notificationSubject(entry.record, "Response ready");
-        maybeNotifyBackground(entry.record, "completed", "Reply ready", preview, `done:${entry.record.turnId || key}`);
+        const preview = (entry.record.text || "").trim().slice(0, 140) || notificationSubject(entry.record, t("Response ready"));
+        maybeNotifyBackground(entry.record, "completed", t("Reply ready"), preview, `done:${entry.record.turnId || key}`);
       }
       emitAll(key);
     },
@@ -245,7 +246,7 @@ function startStream(entry, openInitial) {
       entry.record.errorStatus = err?.status ?? null;
       entry.record.errorData = err?.data ?? null;
       if (visible) markRecordRead(entry.record);
-      maybeNotifyBackground(entry.record, "failed", "Turn failed", message, `failed:${entry.record.turnId || key}`);
+      maybeNotifyBackground(entry.record, "failed", t("Turn failed"), message, `failed:${entry.record.turnId || key}`);
       emitAll(key);
     },
   }).finally(() => {
@@ -354,7 +355,7 @@ export const turnStore = {
     if (!conversationKey) throw new Error("conversationKey is required");
     const existing = entries.get(conversationKey);
     if (existing && isLiveTurnStatus(existing.record.status)) {
-      throw new Error("A turn is already running for this conversation");
+      throw new Error(t("A turn is already running for this conversation"));
     }
     notifications.requestPermissionOnce();
 

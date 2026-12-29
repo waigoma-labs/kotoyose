@@ -1,5 +1,6 @@
 import { confirmDialog } from "../../components/confirm.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { errorLine } from "../../components/states.js";
 import { turnStore } from "./turn-store.js";
@@ -13,14 +14,14 @@ function rewindConfirmOptions(attachmentsMissing) {
     REWIND_CONFIRM_FORK,
     el("span", { class: "confirm-dialog-note" }, REWIND_CONFIRM_FILES),
     attachmentsMissing
-      ? el("span", { class: "confirm-dialog-note is-warning" }, "Attachments are not restored.")
+      ? el("span", { class: "confirm-dialog-note is-warning" }, t("Attachments are not restored."))
       : null,
   ].filter(Boolean);
   return {
     title: REWIND_CONFIRM_TITLE,
     message,
-    confirmLabel: "Rewind",
-    cancelLabel: "Cancel",
+    confirmLabel: t("Rewind"),
+    cancelLabel: t("Cancel"),
     tone: "primary",
   };
 }
@@ -93,7 +94,7 @@ async function loadEveryTurn(chat) {
   }
   if (chat.isAlive() && chat.conversationKey !== source) return false;
   if (!result.ok && chat.isAlive()) {
-    chat.errorArea.replaceChildren(errorLine(`Could not load the older turns, so nothing was changed: ${result.reason}.`));
+    chat.errorArea.replaceChildren(errorLine(t`Could not load the older turns, so nothing was changed: ${result.reason}.`));
   }
   return result.ok && chat.isAlive();
 }
@@ -153,7 +154,7 @@ export function rewindButton(chat, turn) {
 
 export function rewindContextView(turns = []) {
   if (!turns.length) return null;
-  return el("div", { class: "chat-rewind-context", "aria-label": "Kept conversation context" },
-    el("div", { class: "chat-rewind-context-head small muted", "aria-hidden": "true" }, "Kept context · read-only"),
+  return el("div", { class: "chat-rewind-context", "aria-label": t("Kept conversation context") },
+    el("div", { class: "chat-rewind-context-head small muted", "aria-hidden": "true" }, t("Kept context · read-only")),
     ...turns.flatMap((turn) => renderHistoricalTurn({ ...turn, id: null })));
 }

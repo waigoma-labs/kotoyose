@@ -66,6 +66,17 @@ pub fn setup_html(url: Option<&str>, error: Option<&str>, autostart: Option<bool
     SETUP_TEMPLATE.replace("/*INITIAL*/null", &initial)
 }
 
+/// この PC の Host が動き始めるのを待つ間の画面。
+pub const STARTING_HTML: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Kotoyose</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+html,body{height:100%;margin:0}
+body{display:flex;align-items:center;justify-content:center;background:#10141c;color:#aab4c3;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+</style></head>
+<body><p role="status">Starting Kotoyose…</p></body></html>
+"#;
+
 /// `window.kotoyoseDesktop` を作る関数。node の試験もこのファイルをそのまま動かす。
 const INIT: &str = include_str!("init.js");
 

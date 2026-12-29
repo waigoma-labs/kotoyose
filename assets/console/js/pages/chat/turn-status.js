@@ -1,5 +1,7 @@
 // Single source of truth for Console chat turn statuses and their UI presentation metadata.
 
+import { counted, t } from "../../core/i18n.js";
+
 export const TURN_STATUS = Object.freeze({
   RUNNING: "running",
   AWAITING_APPROVAL: "awaiting_approval",
@@ -12,37 +14,37 @@ export const TURN_STATUS = Object.freeze({
 export const TURN_STATUS_META = Object.freeze({
   [TURN_STATUS.RUNNING]: Object.freeze({
     tone: "ring-positive",
-    label: "Running",
+    label: t("Running"),
     active: true,
     badge: true,
   }),
   [TURN_STATUS.AWAITING_APPROVAL]: Object.freeze({
     tone: "warning",
-    label: "Awaiting approval",
+    label: t("Awaiting approval"),
     active: true,
     badge: true,
   }),
   [TURN_STATUS.DONE_UNREAD]: Object.freeze({
     tone: "positive",
-    label: "Completed (unread)",
+    label: t("Completed (unread)"),
     active: false,
     badge: true,
   }),
   [TURN_STATUS.COMPLETED]: Object.freeze({
     tone: "positive",
-    label: "Completed",
+    label: t("Completed"),
     active: false,
     badge: false,
   }),
   [TURN_STATUS.FAILED]: Object.freeze({
     tone: "negative",
-    label: "Failed",
+    label: t("Failed"),
     active: false,
     badge: true,
   }),
   [TURN_STATUS.STOPPED]: Object.freeze({
     tone: "",
-    label: "Stopped",
+    label: t("Stopped"),
     active: false,
     badge: false,
   }),
@@ -161,13 +163,19 @@ export function normalizeSessionLiveStatus(status, item = null) {
 
 const EXECUTION_LIMIT_PATTERN = /^turn execution limit exceeded: (\d+)$/;
 
+/** Whether a stored turn is a child agent working in the background, whose run limit its parent's toolset can set. */
+export const isBackgroundChild = (metadata) => metadata?.delegation_mode === "async";
+
 // Turns a stored turn error into a readable line; unknown messages pass through unchanged.
-export function describeTurnError(message) {
+export function describeTurnError(message, { backgroundChild = false } = {}) {
   const match = typeof message === "string" ? EXECUTION_LIMIT_PATTERN.exec(message.trim()) : null;
   if (!match) return message;
   const seconds = Number(match[1]);
   const limit = seconds > 0 && seconds % 60 === 0
-    ? `${seconds / 60} min`
-    : `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
-  return `Stopped at the run-time limit (${limit}). Raise it in Settings › Advanced (or the alias's timeout_seconds) to allow longer turns.`;
+    ? t`${seconds / 60} min`
+    : counted(seconds, "second");
+  if (backgroundChild) {
+    return t`Stopped at the run-time limit (${limit}). Raise it in the toolset of the chat that started this agent (Children stop after); when that is empty, in Settings › Limits.`;
+  }
+  return t`Stopped at the run-time limit (${limit}). Raise it in Settings › Limits (or the alias's timeout_seconds) to allow longer turns.`;
 }

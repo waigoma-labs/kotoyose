@@ -1,4 +1,5 @@
 import { append, el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 function displayVersion(version) {
   return version ? `v${version.replace(/^v/, "")}` : "";
@@ -19,16 +20,16 @@ export function renderAccountMenu({ host, session, onSignOut }) {
   }, tile, identity);
 
   const popup = el("div", {
-    class: "account-popup", id: "console-account-menu", role: "group", "aria-label": "Host menu", hidden: true,
+    class: "account-popup", id: "console-account-menu", role: "group", "aria-label": t("Host menu"), hidden: true,
   },
     heading,
     el("a", { class: "nav-link", href: "#/settings", "data-menu": "settings", onclick: close },
-      "Settings", el("kbd", { class: "small muted" }, "Ctrl ,")),
+      t("Settings"), el("kbd", { class: "small muted" }, "Ctrl ,")),
     update,
     session?.user && el("button", {
       class: "nav-link", type: "button", "data-menu": "signout",
       onclick: () => { close(); return onSignOut?.(); },
-    }, "Sign out"));
+    }, t("Sign out")));
   const node = el("div", {
     class: "account-menu",
     onfocusout: (event) => {
@@ -38,7 +39,7 @@ export function renderAccountMenu({ host, session, onSignOut }) {
 
   function setHost(view) {
     const running = view?.running;
-    const name = running?.hostname || "Host";
+    const name = running?.hostname || t("Host");
     const version = displayVersion(running?.version);
     const platform = running?.platform;
     const system = [platform && (platform[0].toUpperCase() + platform.slice(1)), running?.arch].filter(Boolean).join(" ");
@@ -46,16 +47,16 @@ export function renderAccountMenu({ host, session, onSignOut }) {
     const available = view?.supported !== false && !view?.restart_only && updatePhases.has(view?.phase) && view.latest?.version;
     tile.textContent = name[0].toUpperCase();
     identity.textContent = "";
-    append(identity, [name, version && el("span", { class: "small muted" }, `Running · ${version}`)]);
+    append(identity, [name, version && el("span", { class: "small muted" }, t`Running · ${version}`)]);
     heading.textContent = "";
     append(heading, [
       name,
-      el("div", { class: "small muted" }, ["Host", version, system].filter(Boolean).join(" · ")),
-      session?.user && el("div", { class: "small muted" }, `Signed in as ${session.user}`),
+      el("div", { class: "small muted" }, [t("Host"), version, system].filter(Boolean).join(" · ")),
+      session?.user && el("div", { class: "small muted" }, t`Signed in as ${session.user}`),
     ]);
     if (!available && document.activeElement === update) trigger.focus();
     update.hidden = !available;
-    update.textContent = available ? `Update to ${displayVersion(available)}` : "";
+    update.textContent = available ? t`Update to ${displayVersion(available)}` : "";
   }
   setHost(host);
 

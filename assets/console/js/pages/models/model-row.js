@@ -1,4 +1,5 @@
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { statusChip } from "../../components/badge.js";
 import { categories, isStale } from "./model-strengths.js";
@@ -17,10 +18,10 @@ function strengthTags(strengths) {
   const scores = strengths?.scores ?? {};
   const names = categories(strengths).filter((name) => scores[name] != null);
   if (!names.length) return null;
-  return el("span", { class: "strength-tags", title: "Strengths (1–5)" },
-    names.map((name) => el("span", { class: "chip chip-strength mono", title: `${name}: ${scores[name]} of 5` },
+  return el("span", { class: "strength-tags", title: t("Strengths (1–5)") },
+    names.map((name) => el("span", { class: "chip chip-strength mono", title: t`${name}: ${scores[name]} of 5` },
       `${CATEGORY_SHORT[name] ?? name} ${scores[name]}`)),
-    isStale(strengths) ? withTitle(statusChip({ tone: "warning", label: "Stale" }), "Measured more than 90 days ago") : null);
+    isStale(strengths) ? withTitle(statusChip({ tone: "warning", label: t("Stale") }), t("Measured more than 90 days ago")) : null);
 }
 
 const EFFORT_SHORT = { minimal: "min", medium: "med", xhigh: "xhigh" };
@@ -43,12 +44,12 @@ function effortRange(efforts) {
 export function modelRow(model) {
   const efforts = model.efforts ?? [];
   const tier = costTier(model.cost);
-  const cost = tier ? `Cost: ${tier} of ${COST_TIERS}` : null;
-  const effortTitle = `Efforts: ${efforts.map((step) => `${effortLabel(step)}${step === model.effort ? " (default)" : ""}`).join(", ")}`;
+  const cost = tier ? t`Cost: ${tier} of ${COST_TIERS}` : null;
+  const effortTitle = t`Efforts: ${efforts.map((step) => `${effortLabel(step)}${step === model.effort ? t(" (default)") : ""}`).join(", ")}`;
   return {
     title: modelLabel(model),
     aside: isUnsupported(model)
-      ? withTitle(statusChip({ tone: "warning", label: "Not supported" }), unsupportedTitle(model)) : null,
+      ? withTitle(statusChip({ tone: "warning", label: t("Not supported") }), unsupportedTitle(model)) : null,
     tooltip: [model.model ?? model.model_ref, efforts.length ? effortRange(efforts) : null, cost].filter(Boolean).join(" · "),
     secondary: el("span", { class: "model-secondary" },
       el("span", { class: "mono model-id" }, model.model ?? model.model_ref),

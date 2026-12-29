@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 1 && -f $1 ]] || { echo "Usage: $0 path/to/KotoyoseChild-Setup-<version>.exe" >&2; exit 2; }
+[[ $# == 1 && -f $1 ]] || { echo "Usage: $0 path/to/Kotoyose-Setup-<version>.exe" >&2; exit 2; }
 # The desktop window stand-in needs a display to create its window, and so does whatever looks for it.
 # Wine without a display cannot see those windows. Only those commands get one (xwine below): with a
 # display the installed Child would stay up as a tray app, and "wineserver -w" would wait for it.

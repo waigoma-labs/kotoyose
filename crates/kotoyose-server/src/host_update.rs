@@ -21,6 +21,8 @@ use crate::{turns::TurnRegistry, work_gauge::WorkGauge};
 
 pub(crate) const REPOSITORY: &str = "waigoma-labs/kotoyose";
 const LIMIT: u64 = 256 * 1024 * 1024;
+/// ウイルス対策の検査で遅い PC でも終わる長さ。
+const SETUP_LIMIT: Duration = Duration::from_secs(10 * 60);
 const INTERRUPT_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize)]
@@ -68,6 +70,41 @@ enum Goal {
     },
 }
 
+/// 新しい版への入れ替え方。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Method {
+    /// 配布アーカイブの実行ファイルを、動いているものと置き換える (Linux x64)。
+    Replace,
+    /// インストーラーを画面なしで動かす (Windows x64)。版ごとのフォルダに入り、見張り役が新しい方へ代わる。
+    Setup,
+}
+
+impl Method {
+    /// この Host で使える入れ替え方。`setup` は、インストーラーで入れた見張り役の下で動いているか。
+    pub fn detect(setup: bool) -> Option<Self> {
+        if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            Some(Self::Replace)
+        } else {
+            (setup && cfg!(all(windows, target_arch = "x86_64"))).then_some(Self::Setup)
+        }
+    }
+
+    fn asset(self, version: &semver::Version) -> String {
+        match self {
+            Self::Replace => format!("kotoyose-{version}-linux-x64.tar.gz"),
+            Self::Setup => crate::child_update::package_name("windows-x64", &version.to_string()),
+        }
+    }
+
+    /// 検証を終えた、入れるばかりのファイル。
+    fn staged(self) -> &'static str {
+        match self {
+            Self::Replace => "kotoyose-server",
+            Self::Setup => "kotoyose-setup.exe",
+        }
+    }
+}
+
 /// 現在の更新操作が要求と両立しない。
 #[derive(Debug)]
 pub struct Busy;
@@ -79,6 +116,7 @@ pub struct HostUpdate {
     repository: String,
     download_base: String,
     supervised: bool,
+    method: Option<Method>,
     state: Mutex<State>,
     restart: watch::Sender<bool>,
 }
@@ -103,6 +141,7 @@ impl HostUpdate {
             repository,
             download_base: "https://github.com".into(),
             supervised,
+            method: Method::detect(false),
             state: Mutex::default(),
             restart: watch::channel(false).0,
         }
@@ -114,9 +153,15 @@ impl HostUpdate {
         self
     }
 
-    /// 自動更新を実行できるビルドかどうかを返す。
-    pub const fn supported() -> bool {
-        cfg!(all(target_os = "linux", target_arch = "x86_64"))
+    /// 入れ替え方を指定する。`None` は、画面から更新できない。
+    pub fn with_method(mut self, method: Option<Method>) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// 画面から更新できる Host か。
+    pub fn supported(&self) -> bool {
+        self.method.is_some()
     }
 
     /// 終了した Host を起動し直す見張りがいる。
@@ -128,7 +173,7 @@ impl HostUpdate {
     pub async fn view(&self, running_turns: usize) -> Value {
         let state = self.state.lock().unwrap();
         json!({
-            "supported": Self::supported(), "supervised": self.supervised,
+            "supported": self.supported(), "supervised": self.supervised,
             "running": {"version": env!("CARGO_PKG_VERSION"), "hostname": hostname(),
                 "platform": std::env::consts::OS, "arch": std::env::consts::ARCH,
                 "instance": crate::instance_id()},
@@ -156,7 +201,7 @@ impl HostUpdate {
     async fn check_release(&self, kind: CheckKind) -> Result<(), Busy> {
         let previous = {
             let mut state = self.state.lock().unwrap();
-            if !Self::supported()
+            if !self.supported()
                 || matches!(
                     state.phase,
                     Phase::Checking
@@ -215,7 +260,7 @@ impl HostUpdate {
     pub fn start_download(self: &Arc<Self>) -> Result<(), Busy> {
         let release = {
             let mut state = self.state.lock().unwrap();
-            if !Self::supported() || !matches!(state.phase, Phase::Available | Phase::Failed) {
+            if !self.supported() || !matches!(state.phase, Phase::Available | Phase::Failed) {
                 return Err(Busy);
             }
             let release = state
@@ -247,8 +292,11 @@ impl HostUpdate {
     }
 
     async fn download(&self, release: Arc<Release>) -> anyhow::Result<()> {
+        let method = self
+            .method
+            .ok_or_else(|| anyhow::anyhow!("host updates are unavailable"))?;
         let version = &release.version;
-        let name = format!("kotoyose-{version}-linux-x64.tar.gz");
+        let name = method.asset(version);
         let prefix = format!(
             "{}/{}/releases/download/v{version}/",
             self.download_base, self.repository
@@ -277,9 +325,9 @@ impl HostUpdate {
                 "invalid staging directory"
             );
         }
-        let tar = dir.join(format!("{version}.tar.gz"));
-        let staged = dir.join("kotoyose-server");
-        for path in [&tar, &staged] {
+        let package = dir.join(format!("{version}.download"));
+        let staged = dir.join(method.staged());
+        for path in [&package, &staged] {
             if let Err(error) = tokio::fs::remove_file(path).await
                 && error.kind() != std::io::ErrorKind::NotFound
             {
@@ -292,7 +340,7 @@ impl HostUpdate {
             &self.http,
             archive,
             checksum,
-            &tar,
+            &package,
             LIMIT,
             |bytes, length| {
                 self.state.lock().unwrap().progress = Some((bytes, total.or(length)));
@@ -307,23 +355,26 @@ impl HostUpdate {
             .map_or(0, |(bytes, _)| bytes);
         let version = version.to_string();
         let result = tokio::task::spawn_blocking({
-            let tar = tar.clone();
+            let package = package.clone();
             move || -> anyhow::Result<()> {
                 anyhow::ensure!(
                     total.is_none_or(|size| bytes == size),
                     "archive size mismatch"
                 );
-                extract_file(
-                    &tar,
-                    &format!("kotoyose-{version}/bin/kotoyose-server"),
-                    &staged,
-                    LIMIT,
-                )?;
+                match method {
+                    Method::Replace => extract_file(
+                        &package,
+                        &format!("kotoyose-{version}/bin/kotoyose-server"),
+                        &staged,
+                        LIMIT,
+                    )?,
+                    Method::Setup => fs::rename(&package, &staged)?,
+                }
                 Ok(())
             }
         })
         .await;
-        let _ = tokio::fs::remove_file(tar).await;
+        let _ = tokio::fs::remove_file(package).await;
         result?
     }
 
@@ -347,7 +398,7 @@ impl HostUpdate {
                 Err(Busy)
             };
         }
-        if !Self::supported() || state.phase != Phase::Ready {
+        if !self.supported() || state.phase != Phase::Ready {
             return Err(Busy);
         }
         self.begin_wait(&mut state, turns, work, interrupt, Goal::Update);
@@ -458,23 +509,7 @@ impl HostUpdate {
             }
             sleep(Duration::from_millis(50)).await;
         }
-        let result = match self.staging() {
-            Ok(dir) => {
-                let executable = self.executable.clone();
-                tokio::task::spawn_blocking(move || {
-                    swap(
-                        &executable,
-                        &dir.join("kotoyose-server"),
-                        |from, to| fs::rename(from, to),
-                        File::sync_all,
-                    )
-                })
-                .await
-                .map_err(anyhow::Error::from)
-                .and_then(|result| result.map_err(Into::into))
-            }
-            Err(error) => Err(error),
-        };
+        let result = self.install().await;
         let mut state = self.state.lock().unwrap();
         if result.is_ok() && self.supervised {
             state.phase = Phase::Restarting;
@@ -487,6 +522,43 @@ impl HostUpdate {
                 "Could not install the host update.",
             );
             work.drain(false);
+        }
+    }
+
+    /// 取得済みのものを入れる。動いている実行ファイルはそのままで、次の起動から新しい版になる。
+    async fn install(&self) -> anyhow::Result<()> {
+        let dir = self.staging()?;
+        match self.method {
+            Some(Method::Replace) => {
+                let executable = self.executable.clone();
+                tokio::task::spawn_blocking(move || {
+                    swap(
+                        &executable,
+                        &dir.join(Method::Replace.staged()),
+                        |from, to| fs::rename(from, to),
+                        File::sync_all,
+                    )
+                })
+                .await??;
+                Ok(())
+            }
+            Some(Method::Setup) => {
+                let staged = dir.join(Method::Setup.staged());
+                let status = tokio::time::timeout(
+                    SETUP_LIMIT,
+                    tokio::process::Command::new(&staged)
+                        .args(["/S", "/UPDATE"])
+                        .stdin(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .status(),
+                )
+                .await
+                .map_err(|_| anyhow::anyhow!("setup did not finish in time"))??;
+                let _ = tokio::fs::remove_file(&staged).await;
+                anyhow::ensure!(status.success(), "setup failed ({status})");
+                Ok(())
+            }
+            None => anyhow::bail!("host updates are unavailable"),
         }
     }
 
@@ -532,7 +604,7 @@ impl HostUpdate {
 
     /// 起動から 60 秒後、以降 24 時間ごとにリリースを確認する。
     pub fn spawn_background_checks(self: &Arc<Self>) {
-        if Self::supported() {
+        if self.supported() {
             let update = self.clone();
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval_at(
@@ -612,7 +684,14 @@ impl Drop for DownloadGuard {
 fn hostname() -> String {
     fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| {
+            std::env::var(if cfg!(windows) {
+                "COMPUTERNAME"
+            } else {
+                "HOSTNAME"
+            })
+            .ok()
+        })
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "host".into())

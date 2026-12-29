@@ -2,6 +2,7 @@
 // stop. The list is read only while the panel is on screen (agents-sync.js); this module draws what it is given.
 
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { loadingState } from "../../components/states.js";
 import { commandRows } from "./agents-model.js";
 import { createStopControl, taskRow } from "./task-row.js";
@@ -14,7 +15,7 @@ export function mountCommandsPanel({ onCancelCommand } = {}) {
   let lastRenderSignature = null;
   const stop = createStopControl({
     onStop: onCancelCommand,
-    fallbackError: "Could not stop command",
+    fallbackError: t("Could not stop command"),
     redraw: () => {
       lastRenderSignature = null;
       render();
@@ -53,7 +54,7 @@ export function mountCommandsPanel({ onCancelCommand } = {}) {
     let content;
     if (rows.length) content = el("ul", { class: "chat-agents-list" }, rows.map(buildItem));
     else if (loading) content = loadingState();
-    else content = el("p", { class: "hint chat-agents-empty" }, "No background commands");
+    else content = el("p", { class: "hint chat-agents-empty" }, t("No background commands"));
     preservingFocus(body, () => body.replaceChildren(content));
   }
 

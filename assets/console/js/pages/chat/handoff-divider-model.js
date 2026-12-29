@@ -1,3 +1,5 @@
+import { t } from "../../core/i18n.js";
+
 const LEGACY_PREFIX = "Previous conversation:\n";
 
 export function forkFields(fields, preview) {
@@ -20,25 +22,26 @@ export function withHandoffConsent(fields, consent) {
 export function nativeImportBanner(preview) {
   if (preview?.native !== true) return null;
   return {
-    summary: "Imported Claude Code session — sending continues it in a new conversation with its full context.",
-    detail: "The original session file is not modified.",
+    summary: t("Imported Claude Code session — sending continues it in a new conversation with its full context."),
+    detail: t("The original session file is not modified."),
   };
 }
 
 export function dividerModel(record) {
   if (record.kind === "rewind") {
     const count = record.turns_total;
-    const countText = `${count} ${count === 1 ? "turn" : "turns"} ${record.mode === "handoff" ? "carried" : "kept"}`;
-    const truncated = record.kept_truncated ? " · history truncated" : "";
+    const countText = record.mode === "handoff"
+      ? t`${count} ${count === 1 ? "turn" : "turns"} carried` : t`${count} ${count === 1 ? "turn" : "turns"} kept`;
+    const truncated = record.kept_truncated ? t(" · history truncated") : "";
     // A fork keeps every turn, so it has no cut to quote.
     const fork = record.cut_preview == null;
     const label = fork
       ? `⑂ Forked · ${countText}${truncated}`
-      : `↺ Rewound from "${record.cut_preview}" · ${countText}${truncated}`;
+      : t`↺ Rewound from "${record.cut_preview}" · ${countText}${truncated}`;
     return { label, rewind: true, fork, countText, preview: record.cut_preview ?? null, truncated: Boolean(record.kept_truncated), file: record.file ?? null, tail: record.tail ?? null };
   }
   const count = record.turns_included;
-  const countText = `${count} ${count === 1 ? "turn" : "turns"} carried`;
+  const countText = t`${count} ${count === 1 ? "turn" : "turns"} carried`;
   return {
     label: `${record.from} → ${record.to} · ${countText}`,
     from: record.from,
@@ -60,8 +63,8 @@ export function legacyHandoff(prompt, model) {
   return {
     prompt: body.slice(boundary + 2),
     record: {
-      from: "Previous model",
-      to: model || "Current model",
+      from: t("Previous model"),
+      to: model || t("Current model"),
       turns_included: [...tail.matchAll(/^User: /gm)].length,
       tail,
     },

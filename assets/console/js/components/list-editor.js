@@ -1,6 +1,7 @@
 // Ordered list of strings (command arguments and the like): one input per item, with add, remove and reorder.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { textInput } from "./form.js";
 
 /**
@@ -18,8 +19,8 @@ import { textInput } from "./form.js";
  * @returns {{ node: HTMLElement, read: () => string[] }} `read()` keeps empty items only with keepEmpty
  */
 export function listEditor({
-  value = [], itemLabel = "Item", placeholder = "", addLabel = "Add", emptyText = "None.",
-  keepEmpty = false, required = false, mono = true, removeLabel = "Remove", renderInput,
+  value = [], itemLabel = t("Item"), placeholder = "", addLabel = t("Add"), emptyText = t("None."),
+  keepEmpty = false, required = false, mono = true, removeLabel = t("Remove"), renderInput,
 } = {}) {
   const items = [];
   const list = el("div", { class: "list-editor" });
@@ -48,8 +49,8 @@ export function listEditor({
 
   const addItem = (text = "") => {
     const input = textInput(text, { placeholder, required }, { mono });
-    const up = el("button", { class: "btn btn-sm", type: "button", "aria-label": "Move up" }, "↑");
-    const down = el("button", { class: "btn btn-sm", type: "button", "aria-label": "Move down" }, "↓");
+    const up = el("button", { class: "btn btn-sm", type: "button", "aria-label": t("Move up") }, "↑");
+    const down = el("button", { class: "btn btn-sm", type: "button", "aria-label": t("Move down") }, "↓");
     const remove = el("button", { class: "btn btn-sm btn-quiet-danger", type: "button" }, removeLabel);
     const rendered = renderInput?.(input, items.length + 1);
     const item = {

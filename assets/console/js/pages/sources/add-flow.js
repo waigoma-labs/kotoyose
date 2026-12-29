@@ -3,6 +3,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { fieldGroup, segmentedControl } from "../../components/form.js";
 import { errorLine, errorState, loadingState } from "../../components/states.js";
 import { secretNamesFrom, sourceLabel } from "./model.js";
@@ -89,12 +90,12 @@ function renderFlow(initialState, { onSaved }) {
     if (previewBtn) {
       previewBtn.disabled = !canPreview(state);
       previewBtn.textContent = state.previewLoading
-        ? "Previewing…"
-        : (state.mode === FLOW_MODES.UPDATE ? "Refresh preview" : "Preview");
+        ? t("Previewing…")
+        : (state.mode === FLOW_MODES.UPDATE ? t("Refresh preview") : t("Preview"));
     }
     if (loadPluginsBtn) {
       loadPluginsBtn.disabled = state.marketplace.loading || state.previewLoading || state.submitting;
-      loadPluginsBtn.textContent = state.marketplace.loading ? "Loading…" : "Load plugins";
+      loadPluginsBtn.textContent = state.marketplace.loading ? t("Loading…") : t("Load plugins");
     }
     if (previewErrorEl) previewErrorEl.textContent = state.previewError || "";
   };
@@ -204,12 +205,12 @@ function renderFlow(initialState, { onSaved }) {
   const renderPreviewArea = () => {
     activePreviewSync = null;
     if (state.previewLoading) {
-      previewSlot.replaceChildren(loadingState("Loading preview…"));
+      previewSlot.replaceChildren(loadingState(t("Loading preview…")));
       return;
     }
     if (!state.preview) {
       if (state.mode === FLOW_MODES.UPDATE && state.previewError) {
-        const retry = el("button", { class: "btn btn-sm", type: "button", onclick: runPreview }, "Retry");
+        const retry = el("button", { class: "btn btn-sm", type: "button", onclick: runPreview }, t("Retry"));
         previewSlot.replaceChildren(errorState(state.previewError, retry));
       } else {
         previewSlot.replaceChildren();
@@ -252,13 +253,13 @@ function renderFlow(initialState, { onSaved }) {
     marketplace: () => {
       const catalogFieldsSlot = el("div", { class: "source-catalog-fields" });
       catalogSlot = el("div", { class: "source-catalog-slot" });
-      loadPluginsBtn = el("button", { class: "btn", type: "button", onclick: runCatalogLoad }, "Load plugins");
+      loadPluginsBtn = el("button", { class: "btn", type: "button", onclick: runCatalogLoad }, t("Load plugins"));
       const drawCatalogFields = () => {
         const renderer = CATALOG_RENDERERS[state.marketplace.catalogKind];
         catalogFieldsSlot.replaceChildren(...(renderer ? [renderer()] : []));
       };
       const catalogSwitch = segmentedControl({
-        label: "Catalog location",
+        label: t("Catalog location"),
         options: CATALOG_KINDS,
         value: state.marketplace.catalogKind,
         onChange: (next) => {
@@ -272,7 +273,7 @@ function renderFlow(initialState, { onSaved }) {
       drawCatalogFields();
       renderCatalogArea();
       return el("div", { class: "form" },
-        fieldGroup("Catalog location", catalogSwitch),
+        fieldGroup(t("Catalog location"), catalogSwitch),
         catalogFieldsSlot,
         el("div", { class: "inline-actions" }, loadPluginsBtn),
         catalogSlot);
@@ -282,19 +283,19 @@ function renderFlow(initialState, { onSaved }) {
   };
 
   if (state.mode === FLOW_MODES.UPDATE) {
-    previewBtn = el("button", { class: "btn btn-sm", type: "button", onclick: runPreview }, "Refresh preview");
+    previewBtn = el("button", { class: "btn btn-sm", type: "button", onclick: runPreview }, t("Refresh preview"));
     configSlot.replaceChildren(
       el("dl", { class: "kv" },
-        el("dt", {}, "Origin"),
+        el("dt", {}, t("Origin")),
         el("dd", { class: "mono" }, sourceLabel(state.source)),
-        el("dt", {}, "Current"),
+        el("dt", {}, t("Current")),
         el("dd", {}, state.source?.version ? el("span", { class: "chip" }, state.source.version) : "—")),
       el("div", { class: "inline-actions" }, previewBtn));
     syncConfigControls();
     runPreview();
   } else {
     const fieldsSlot = el("div", { class: "source-kind-fields" });
-    previewBtn = el("button", { class: "btn", type: "button", onclick: runPreview }, "Preview");
+    previewBtn = el("button", { class: "btn", type: "button", onclick: runPreview }, t("Preview"));
     previewErrorEl = errorLine(state.previewError);
     const drawKindFields = () => {
       catalogSlot = null;
@@ -304,14 +305,14 @@ function renderFlow(initialState, { onSaved }) {
       syncConfigControls();
     };
     const kindSwitch = segmentedControl({
-      label: "Source kind",
+      label: t("Source kind"),
       options: SOURCE_KINDS,
       value: state.kind,
       onChange: (next) => { state = setKind(state, next); drawKindFields(); renderPreviewArea(); },
     });
     drawKindFields();
     configSlot.replaceChildren(el("div", { class: "form" },
-      fieldGroup("Source kind", kindSwitch),
+      fieldGroup(t("Source kind"), kindSwitch),
       fieldsSlot,
       el("div", { class: "inline-actions" }, previewBtn),
       previewErrorEl));

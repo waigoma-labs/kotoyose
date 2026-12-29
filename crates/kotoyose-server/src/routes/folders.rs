@@ -107,19 +107,25 @@ pub(crate) async fn create_folder_in(
     purpose: FolderPurpose,
 ) -> Result<FolderCreateResult, AppError> {
     match site {
-        FolderSite::Host { roots } => {
-            let path = PathBuf::from(path);
-            tokio::task::spawn_blocking(move || create_dir(&path, &roots))
-                .await
-                .map_err(|_| blocking_failed())?
-                .map_err(host_folder_error)
-        }
+        FolderSite::Host { roots } => create_on_host(path, roots).await,
         FolderSite::Child { name, roots } => state
             .child_hub
             .create_folder(&name, FolderCreateRequest { path, roots })
             .await
             .map_err(|error| child_folder_error(&name, error, purpose)),
     }
+}
+
+/// この PC の `roots` の内側にフォルダを作る。
+pub(super) async fn create_on_host(
+    path: String,
+    roots: Vec<PathBuf>,
+) -> Result<FolderCreateResult, AppError> {
+    let path = PathBuf::from(path);
+    tokio::task::spawn_blocking(move || create_dir(&path, &roots))
+        .await
+        .map_err(|_| blocking_failed())?
+        .map_err(host_folder_error)
 }
 
 fn blocking_failed() -> AppError {
@@ -228,8 +234,8 @@ pub async fn list_child_home(
 }
 
 #[derive(Deserialize)]
-pub struct CreateFolderBody {
-    path: String,
+pub struct CreateBody {
+    pub(super) path: String,
 }
 
 pub async fn list(
@@ -249,7 +255,7 @@ pub async fn create(
     State(state): State<Arc<AppState>>,
     Path(place): Path<String>,
     parts: Parts,
-    Json(body): Json<CreateFolderBody>,
+    Json(body): Json<CreateBody>,
 ) -> Result<Json<FolderCreateResult>, AppError> {
     require_admin_csrf(&parts)?;
     let site = folder_site(&*state.config.read().await, &place)?;

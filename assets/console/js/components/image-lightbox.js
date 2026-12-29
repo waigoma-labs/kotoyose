@@ -1,6 +1,7 @@
 // Image overlay: opens over the page, zooms (image-zoom.js), closes on Esc, a click outside the image or the x button.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { icon } from "./icons.js";
 import { mountImageZoom } from "./image-zoom.js";
 
@@ -16,11 +17,11 @@ export function closeImageLightbox() {
  * @param {string} src image URL (a data URL for chat uploads)
  * @param {string} [alt] accessible name of the image
  */
-export function openImageLightbox(src, alt = "Image") {
+export function openImageLightbox(src, alt = t("Image")) {
   closeImageLightbox();
   const opener = document.activeElement;
   const image = el("img", { class: "image-lightbox-img", src, alt });
-  const closeButton = el("button", { type: "button", class: "image-lightbox-close", title: "Close", "aria-label": "Close image" }, icon("close", { size: 20 }));
+  const closeButton = el("button", { type: "button", class: "image-lightbox-close", title: t("Close"), "aria-label": t("Close image") }, icon("close", { size: 20 }));
   const overlay = el("div", { class: "image-lightbox", role: "dialog", "aria-modal": "true", "aria-label": alt }, image, closeButton);
   const zoom = mountImageZoom(overlay, image);
 

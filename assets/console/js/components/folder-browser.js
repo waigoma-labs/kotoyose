@@ -1,7 +1,16 @@
 import { el } from "../core/dom.js";
+import { newFolderPath } from "../core/folder-path.js";
+import { t } from "../core/i18n.js";
+import { icon } from "./icons.js";
 
 function button(label, action, role = "") {
   return el("button", { class: `btn btn-sm path-entry${role ? ` ${role}` : ""}`, type: "button", onclick: action }, label);
+}
+
+function iconButton(name, label, action, props = {}) {
+  return el("button", {
+    class: "btn btn-sm path-entry path-nav path-icon", type: "button", "aria-label": label, title: label, onclick: action, ...props,
+  }, icon(name, { size: 16 }));
 }
 
 function entryRow(entry, action) {
@@ -12,20 +21,21 @@ function entryRow(entry, action) {
 /**
  * Render a folder listing using the required loader. A listing can supply `current` or `path`, and either
  * `entries` or separate `directories` and `files` arrays. An empty start path asks the loader for its first listing.
- * The action callback receives a reload function scoped to the listing that supplied it.
+ * `createFolder(path)` resolves to the made folder's `{ path }` and adds the button for a new folder; it may be told
+ * per listing by `canCreate(path)`. The new folder is opened, or handed to `onCreated`.
  * @returns {{ node: HTMLElement, load: (path: string) => Promise<void>, focus: () => void }}
  */
 export function folderBrowser({
-  loader, start = "", initialPath, directories = true, onChoose, chooseLabel = "Choose this folder",
-  chooseNote, folderActions, startLabel = "Roots", recover, pathLabel = (path) => path,
+  loader, start = "", initialPath, directories = true, onChoose, chooseLabel = t("Choose this folder"),
+  chooseNote, createFolder = null, canCreate = () => true, onCreated = null, startLabel = t("Roots"), recover, pathLabel = (path) => path,
 }) {
   const pathInput = el("input", {
-    type: "text", class: "input input-mono path-picker-input", "aria-label": "Current folder", placeholder: "Type a path",
+    type: "text", class: "input input-mono path-picker-input", "aria-label": t("Current folder"), placeholder: t("Type a path"),
     autocomplete: "off", spellcheck: "false",
   });
   const pathError = el("span", { class: "path-picker-error", role: "alert" });
   const location = el("div", { class: "path-picker-location" }, pathInput, pathError,
-    el("button", { type: "button", class: "path-picker-go", "aria-label": "Open this path", title: "Open this path", onclick: goTyped }, "→"));
+    el("button", { type: "button", class: "path-picker-go", "aria-label": t("Open this path"), title: t("Open this path"), onclick: goTyped }, "→"));
   const status = el("p", { class: "hint", role: "status" });
   const navigation = el("div", { class: "path-picker-nav" });
   const note = el("span", { class: "path-choose-note", hidden: true });
@@ -37,8 +47,8 @@ export function folderBrowser({
   const choice = el("footer", { class: "path-picker-choice" }, note, chooseCurrent);
   const tools = el("div", { class: "path-picker-tools" }, navigation, choice);
   const rows = el("div", { class: "path-picker-rows" });
-  const actions = el("aside", { class: "path-picker-actions" });
-  const entries = el("div", { class: "path-picker-entries" }, tools, rows, actions);
+  const naming = newFolderFields();
+  const entries = el("div", { class: "path-picker-entries" }, tools, naming.node, rows);
   const node = el("section", { class: "card card-body stack path-picker-panel", tabindex: "-1" }, location, status, entries);
   let shown = "";
   let generation = 0;
@@ -55,6 +65,51 @@ export function folderBrowser({
     const typed = pathInput.value.trim();
     if (!typed || (shown && typed === pathLabel(shown))) return;
     return load(typed, { typed: true });
+  }
+
+  /** The name of a new folder in the one shown; opened by the button in the toolbar. */
+  function newFolderFields() {
+    const input = el("input", {
+      type: "text", class: "input", "aria-label": t("New folder name"), placeholder: t("New folder name"), autocomplete: "off", spellcheck: "false",
+    });
+    const problem = el("p", { class: "hint is-error", role: "alert" });
+    const create = button(t("Create"), submit);
+    const form = el("div", { class: "inline-form" }, input, create);
+    const fields = el("div", { class: "path-new-folder", hidden: true });
+    const show = (open) => {
+      fields.hidden = !open;
+      fields.replaceChildren(...(open ? [form, problem] : []));
+      problem.textContent = "";
+      if (open) input.focus();
+      else input.value = "";
+    };
+    async function submit() {
+      const name = input.value.trim();
+      const parent = shown;
+      const run = generation;
+      if (!name || !parent || create.disabled) return;
+      create.disabled = input.disabled = true;
+      problem.textContent = "";
+      try {
+        const { path } = await createFolder(newFolderPath(parent, name));
+        if (run !== generation) return;
+        await (onCreated ?? load)(path);
+        show(false);
+      } catch (error) {
+        problem.textContent = error.message;
+      } finally {
+        create.disabled = input.disabled = false;
+      }
+    }
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Enter") return submit();
+      show(false);
+      navigation.querySelector("button")?.focus();
+    });
+    return { node: fields, show, toggle: () => show(fields.hidden) };
   }
 
   async function choose(path) {
@@ -84,10 +139,10 @@ export function folderBrowser({
       chooseCurrent.disabled = true;
       note.hidden = true;
       status.classList.remove("is-error");
-      status.textContent = "Loading…";
+      status.textContent = t("Loading…");
       navigation.replaceChildren();
       rows.replaceChildren();
-      actions.replaceChildren();
+      naming.show(false);
     }
     clearPathError();
     try {
@@ -102,7 +157,7 @@ export function folderBrowser({
         ...(data.files || []),
       ];
       status.classList.remove("is-error");
-      status.textContent = items.length === 0 ? "No folders here." : (data.truncated ? "The list is truncated. Type a path to go further." : "");
+      status.textContent = items.length === 0 ? t("No folders here.") : (data.truncated ? t("The list is truncated. Type a path to go further.") : "");
 
       chooseCurrent.disabled = !shown || choosing;
       note.hidden = true;
@@ -113,15 +168,14 @@ export function folderBrowser({
         chooseCurrent.textContent = typeof chooseLabel === "function" ? chooseLabel(shown) : chooseLabel;
         chooseCurrent.setAttribute("title", hint ?? "");
       }
-      const back = shown ? button(startLabel, () => load(start), "path-nav") : null;
-      const parent = data.parent ? button("Parent folder", () => load(data.parent), "path-nav") : null;
-      navigation.replaceChildren(...[back, parent].filter(Boolean));
+      naming.show(false);
+      navigation.replaceChildren(...(shown ? [
+        iconButton("home", startLabel, () => load(start)),
+        iconButton("folder-up", t("Parent folder"), () => load(data.parent), { disabled: !data.parent }),
+        createFolder && canCreate(shown) ? iconButton("folder-plus", t("New folder"), naming.toggle) : null,
+      ].filter(Boolean) : []));
       rows.replaceChildren(...items.filter((entry) => entry.is_dir || !directories).map((entry) =>
         entryRow(entry, () => entry.is_dir ? load(entry.path) : choose(entry.path))));
-      const action = shown && folderActions?.(shown, (nextPath) => {
-        if (run === generation && node.isConnected) return load(nextPath);
-      });
-      actions.replaceChildren(...(action ? [action] : []));
       entries.scrollTop = rows.scrollTop = 0;
       if (document.activeElement === node) entryButtons()[0]?.focus();
     } catch (error) {
@@ -137,7 +191,7 @@ export function folderBrowser({
         return;
       }
       status.classList.add("is-error");
-      status.textContent = recover ? `Could not browse: ${error.message}` : error.message;
+      status.textContent = recover ? t`Could not browse: ${error.message}` : error.message;
       if (recover) {
         const home = button(recover.label, () => load(recover.path));
         rows.replaceChildren(home);

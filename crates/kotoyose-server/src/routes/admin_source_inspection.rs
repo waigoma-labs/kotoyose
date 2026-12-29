@@ -79,7 +79,7 @@ pub async fn put(
     // serde の型エラーは値を含むので、固定の文に置き換える。
     let body: Body = serde_json::from_value(body).map_err(|_| {
         unprocessable(
-            "body must be an object of enabled (boolean), max_per_hour (integer), candidates (connection, model), language (en or ja) and instructions (text)",
+            "body must be an object of enabled (boolean), max_per_hour (integer), candidates (connection, model, effort), language (en or ja) and instructions (text)",
         )
     })?;
     let mut guard = state.config.write().await;

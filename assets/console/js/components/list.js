@@ -1,6 +1,7 @@
 // Lists and tables: rows, row metadata, tag lists, and tables that stack into label/value pairs on narrow screens.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { dot as statusDot } from "./badge.js";
 
 /**
@@ -85,7 +86,7 @@ export function attachmentTags(names, hrefFor = null) {
   const count = `+${remaining.length}`;
   const more = remaining.length === 0 ? null : hrefFor
     ? el("details", { class: "attachment-overflow" },
-      el("summary", { class: "place-tag", "aria-label": `Show ${remaining.length} more attachments` }, count),
+      el("summary", { class: "place-tag", "aria-label": t`Show ${remaining.length} more attachments` }, count),
       el("div", { class: "attachment-tags" }, remaining.map(tag)))
     : el("span", { class: "place-tag", title: remaining.join(", ") }, count);
   return el("div", { class: "attachment-tags" }, names.slice(0, limit).map(tag), more);

@@ -2,21 +2,23 @@
 // サーバーのデータポリシーと同じ規則を、カタログが持つ接続の情報 (driver・data_policy) から読み取るだけで、
 // 最終判断は常にサーバーが行う (Console が cwd を送らない・同意を送る、を決めるための写し)。
 
+import { t } from "../../../core/i18n.js";
+
 export const WORKSPACE_NOTES = Object.freeze({
-  none: "This model does not use folders.",
-  withheld: "Folder not shared with this model (it may train on your data).",
-  unknown: "Folder not shared with this model (its data policy is not confirmed).",
-  placeFolder: "This place always opens its own folder.",
-  chooseFolder: "Choose a folder to share with this model.",
+  none: t("This model does not use folders."),
+  withheld: t("Folder not shared with this model (it may train on your data)."),
+  unknown: t("Folder not shared with this model (its data policy is not confirmed)."),
+  placeFolder: t("This place always opens its own folder."),
+  chooseFolder: t("Choose a folder to share with this model."),
 });
 
 /** Why the folder cannot be chosen on the Host for this model (`workspaceUse().locked`). */
 export const FOLDER_LOCKS = Object.freeze({
-  needConsent: "Allow sharing a folder first",
-  never: "This model never gets a folder",
+  needConsent: t("Allow sharing a folder first"),
+  never: t("This model never gets a folder"),
 });
 
-export const CONSENT_LABEL = "Allow this folder for a model that may train on your data";
+export const CONSENT_LABEL = t("Allow this folder for a model that may train on your data");
 
 /**
  * How a send treats the folder.

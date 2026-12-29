@@ -1,5 +1,6 @@
 import { findModel, modelLabel } from "../../components/model-label.js";
 import { encodeSegment } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { rememberChat } from "../../core/last-chat.js";
 const IMAGE_UNSUPPORTED_DRIVERS = new Set(["cli.print", "openai.chat"]);
 const STORAGE_MODEL_KEY = "kotoyose.chat.model";
@@ -39,7 +40,7 @@ export function handoffBlockedReason(preview) {
     : null);
 }
 
-export const HANDOFF_CONSENT_LABEL = "Send this conversation to a model that may train on your data";
+export const HANDOFF_CONSENT_LABEL = t("Send this conversation to a model that may train on your data");
 
 /**
  * Whether the banner offers the handoff consent: the preview says the data-policy block can be lifted by it

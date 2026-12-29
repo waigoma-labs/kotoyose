@@ -1,13 +1,14 @@
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { dividerModel } from "./handoff-divider-model.js";
 
 function buildRewindLabel({ preview, countText, truncated, fork }) {
   return el("span", { class: "chat-handoff-label chat-rewind-label" },
     el("span", { class: "chat-rewind-glyph", "aria-hidden": "true" }, fork ? "⑂" : "↺"),
-    fork ? " Forked" : " Rewound from ",
+    fork ? t(" Forked") : t(" Rewound from "),
     fork ? null : el("span", { class: "chat-rewind-preview" }, `"${preview}"`),
     el("span", { class: "chat-handoff-count" }, ` · ${countText}`),
-    truncated ? el("span", { class: "chat-rewind-truncated" }, " · history truncated") : null);
+    truncated ? el("span", { class: "chat-rewind-truncated" }, t(" · history truncated")) : null);
 }
 
 function buildSummary(model) {
@@ -43,12 +44,12 @@ export function handoffDivider(record, loadTail) {
   details.addEventListener("toggle", async () => {
     if (!details.open || loaded) return;
     loaded = true;
-    text.textContent = "Loading handoff…";
+    text.textContent = t("Loading handoff…");
     try {
       text.textContent = await loadTail();
     } catch {
       loaded = false;
-      text.textContent = "Could not load handoff.";
+      text.textContent = t("Could not load handoff.");
     }
   });
   return details;

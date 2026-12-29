@@ -105,7 +105,9 @@ pub fn remove_conversation(base: &Path, conversation_id: &str) -> Result<(), Run
 }
 
 /// 走査の深さと件数の上限。これを超える置き場は異常とみなす。
+#[cfg(unix)]
 const MAX_DEPTH: usize = 16;
+#[cfg(unix)]
 const MAX_ENTRIES: usize = 10_000;
 
 /// 会話の `projects/` が、通常ファイルの合計で `limit` バイトを超えているか。
@@ -250,17 +252,13 @@ fn copy_from(
 use fdwalk::Kind;
 
 /// 実在のディレクトリを用意する。symlink など別のものが居座っていれば false。
+#[cfg(unix)]
 fn ensure_dir(path: &Path) -> Result<bool, RuntimeError> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(real_dir(path)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                std::fs::DirBuilder::new().mode(0o700).create(path)?;
-            }
-            #[cfg(not(unix))]
-            std::fs::create_dir(path)?;
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(path)?;
             Ok(true)
         }
         Err(error) => Err(error.into()),
@@ -268,14 +266,11 @@ fn ensure_dir(path: &Path) -> Result<bool, RuntimeError> {
 }
 
 /// 既存の保存先は上書きしない。`create_new` は symlink を辿らず、居座っていれば失敗する (その場合は何もしない)。
+#[cfg(unix)]
 fn copy_stream(source: &mut std::fs::File, to: &Path) -> Result<(), RuntimeError> {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    options.write(true).create_new(true).mode(0o600);
     match options.open(to) {
         Ok(mut target) => {
             std::io::copy(source, &mut target)?;

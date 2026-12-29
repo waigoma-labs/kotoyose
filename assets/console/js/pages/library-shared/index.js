@@ -5,6 +5,7 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { codeEditor } from "../../components/code-editor.js";
 import { confirmButton } from "../../components/confirm.js";
 import { SAVED, entityForm, entityHash, entityPage } from "../../components/entity-page.js";
@@ -28,16 +29,16 @@ export function libraryHash(kind, name) {
 
 /** "Managed" or "Linked" for a configuration entry (`path` set means linked). */
 export function modeLabel(entry) {
-  return entry && entry.path ? "Linked" : "Managed";
+  return entry && entry.path ? t("Linked") : t("Managed");
 }
 
 function modeChip(entry) {
   return el("span", { class: "chip" }, modeLabel(entry));
 }
 
-const MEMORY_WARNING = "Content is kept in memory only (KOTOYOSE_STORAGE=memory).";
-const MEMORY_PAGE_WARNING = "Managed content is kept in memory only and is lost when the server restarts (KOTOYOSE_STORAGE=memory).";
-const BUSY_WITH_EDITS = "Save or revert your changes first.";
+const MEMORY_WARNING = t("Content is kept in memory only (KOTOYOSE_STORAGE=memory).");
+const MEMORY_PAGE_WARNING = t("Managed content is kept in memory only and is lost when the server restarts (KOTOYOSE_STORAGE=memory).");
+const BUSY_WITH_EDITS = t("Save or revert your changes first.");
 
 /**
  * `GET /admin/library/{kind}`: storage and per-entry state without the content, or null when the server does not
@@ -56,14 +57,14 @@ export async function loadLibraryStatus(kind) {
 
 /** Right-hand marks of a list row: file count (skills), problems, then Managed / Linked. */
 export function libraryRowMeta(entry, item) {
-  const mode = item?.mode ? (item.mode === "linked" ? "Linked" : "Managed") : modeLabel(entry);
+  const mode = item?.mode ? (item.mode === "linked" ? t("Linked") : t("Managed")) : modeLabel(entry);
   const files = typeof item?.file_count === "number"
-    ? el("span", { class: "mono small muted" }, `${item.file_count} ${item.file_count === 1 ? "file" : "files"}`)
+    ? el("span", { class: "mono small muted" }, counted(item.file_count, "file"))
     : null;
   return [
     files,
-    item?.mode === "linked" && item.exists === false ? statusChip({ tone: "negative", label: "Missing file" }) : null,
-    item?.missing_content ? statusChip({ tone: "warning", label: "No content" }) : null,
+    item?.mode === "linked" && item.exists === false ? statusChip({ tone: "negative", label: t("Missing file") }) : null,
+    item?.missing_content ? statusChip({ tone: "warning", label: t("No content") }) : null,
     el("span", { class: "chip" }, mode),
   ];
 }
@@ -75,8 +76,8 @@ function linkedBlock({ kind, name, entry, options, isDirty, refresh }) {
   const status = errorLine();
   const missing = entry.target === "missing";
   const importButton = confirmButton({
-    label: "Import into Kotoyose",
-    confirmLabel: "Confirm import",
+    label: t("Import into Kotoyose"),
+    confirmLabel: t("Confirm import"),
     className: "btn btn-sm",
     status,
     onConfirm: async () => {
@@ -84,8 +85,8 @@ function linkedBlock({ kind, name, entry, options, isDirty, refresh }) {
       const result = await api.importLibraryEntry(kind, name);
       const files = Number(result?.files) || 0;
       await refresh({ notice: kind === "skills"
-        ? `Imported ${files} ${files === 1 ? "file" : "files"} into Kotoyose.`
-        : "Imported into Kotoyose." });
+        ? t`Imported ${files} ${files === 1 ? "file" : "files"} into Kotoyose.`
+        : t("Imported into Kotoyose.") });
     },
   });
   importButton.disabled = missing;
@@ -94,7 +95,7 @@ function linkedBlock({ kind, name, entry, options, isDirty, refresh }) {
     el("div", { class: "linked-path" }, pathText(entry.path)),
     el("p", { class: "hint" }, options.linkedHint),
     el("div", { class: "inline-actions" }, importButton,
-      el("span", { class: "hint" }, missing ? "Nothing to import: the path does not exist." : options.importHint)),
+      el("span", { class: "hint" }, missing ? t("Nothing to import: the path does not exist.") : options.importHint)),
     status);
 }
 
@@ -102,10 +103,10 @@ function detailNotices(entry, options) {
   const notes = [];
   if (entry.mode === "managed" && entry.storage === "memory") notes.push(notice(MEMORY_WARNING));
   if (entry.mode === "linked" && entry.target === "missing") {
-    notes.push(notice(`The linked ${options.linkedNoun} does not exist: ${entry.path}`));
+    notes.push(notice(t`The linked ${options.linkedNoun} does not exist: ${entry.path}`));
   }
   if (entry.mode === "managed" && entry.exists === false) {
-    notes.push(notice(`No content is stored for this ${options.singular} yet.`, { tone: "info" }));
+    notes.push(notice(t`No content is stored for this ${options.singular} yet.`, { tone: "info" }));
   }
   return notes;
 }
@@ -211,10 +212,10 @@ function newEntryPanel({ context, options, storage, tags }) {
   const { kind } = options;
   const tagList = tagChips(options.tagKind, null, [], { error: tags.error, suggestions: Object.values(tags.byName || {}).flat() });
   const description = descriptionField("");
-  const content = codeEditor({ value: "", language: "markdown", ariaLabel: "Content", rows: 12 });
+  const content = codeEditor({ value: "", language: "markdown", ariaLabel: t("Content"), rows: 12 });
   if (options.contentPlaceholder) content.node.setAttribute("placeholder", options.contentPlaceholder);
   const path = textInput("", { placeholder: options.linkPlaceholder });
-  const contentField = field("Content", content.node, { hint: el("span", { class: "hint" }, options.managedHint) });
+  const contentField = field(t("Content"), content.node, { hint: el("span", { class: "hint" }, options.managedHint) });
   const link = createSettingsDisclosure({
     title: options.linkLabel,
     open: false,
@@ -244,7 +245,7 @@ function newEntryPanel({ context, options, storage, tags }) {
   const syncMode = () => {
     const isLinked = linked();
     contentField.hidden = isLinked;
-    badge.textContent = isLinked ? "Linked" : "Managed";
+    badge.textContent = isLinked ? t("Linked") : t("Managed");
   };
   form.addEventListener("input", syncMode);
   form.addEventListener("change", syncMode);

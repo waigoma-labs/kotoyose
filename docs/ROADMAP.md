@@ -157,10 +157,13 @@
   - 未確認: Child の `Share quota with host` は、今は hello に載るだけで、off でも残量を返す。off を守ると、今見えている人の表示が消えるので、扱いを決めてから直す。
 - [x] 12. agent が自分で移った worktree を、入力欄の worktree のチップに出す (2026-12-26 オーナー要望)。道具の記録から画面側で判断し、会話のフォルダは変えない。
 - [ ] 5. Windows だけで使う人のために、Host を Windows に入れられるようにする。
-  - 今の状態: 配布しているのは Child とデスクトップアプリだけ。`cargo check -p kotoyose-server --target x86_64-pc-windows-gnu` は通る (2026-12-25、警告 7 件)。起動と動作は未確認。
-  - Wine で確認 (2026-12-26): `HOME` を渡せば起動し、OpenAI 互換の会話・続き・追加メッセージ・フォルダとファイルの表示・SQLite の保存とバックアップが動いた。Windows の実機と、Claude・Codex の CLI は未確認。
-  - 直すもの: Windows には `HOME` が無いので、そのままでは起動しない (`USERPROFILE` を使う)。裏のコマンド (`start_command`) は Unix だけ。Host の更新と再起動は Linux だけ。
-  - 要るもの: インストーラーで Host を選べるようにする、常駐と自動起動、実機の確認、Unix 専用の機能の扱い (`place: isolated` は `bwrap` を使うので Linux だけ)。1 の SQLite が先にあると、PostgreSQL を入れずに済む。
+  - 決定 (2026-12-27 オーナー): インストーラーは 1 つにし、setup の中で Host として使うか Child として使うかを選ぶ。Host はサインインで自動起動し、タスクバーに常駐する。管理者権限は使わず、最初の公開範囲は `127.0.0.1` だけにする。
+  - [x] 段階 1: Host の本体を Windows で動かす。`USERPROFILE` と `%LOCALAPPDATA%`、裏のコマンド (PowerShell と Job Object)、CLI の検出とログイン (ConPTY)。sandbox が無いので、上限が `Full` 未満の裏のコマンドは毎回承認し、`isolated` は選べない。`scripts/test-host-wine.sh` で確認 (偽の CLI)。
+    - 未確認: Windows の実機、本物の Claude・Codex の CLI、ログイン。
+  - [x] 段階 2: インストーラー、常駐と自動起動、`Get started`。1 台の PC の役割は Host か Child のどちらか 1 つ。Host は見張り役の `kotoyose-host.exe` (`host-app`) が `kotoyose-server.exe` を動かし続け、設定は `%LOCALAPPDATA%\kotoyose\host.env` に置く。配布名は `Kotoyose-Setup-<版>.exe` に変えた (Host は自分と同じ版だけを取り込むので、前の版の更新は壊れない)。
+  - [x] 段階 3: Settings › Updates からの更新と再起動。Host がインストーラーを `/S /UPDATE` で動かし、見張り役が新しい版へ代わる。`scripts/test-host-installer-wine.sh` で確認。
+    - 未確認: Windows の実機 (インストーラーの画面、タスクバーのアイコン、デスクトップアプリとの連携、サインインでの起動)。
+    - パスワードは `Settings › General` で決める (2026-12-28 オーナー決定)。見張り役が `KOTOYOSE_SETTINGS_FILE` で `host.env` の場所を渡し、サーバーが値だけを書き換えて再起動する。
 - [x] 利用ガイドの入り口を、初めての人が順に進める形に書き直す (README は v2.7.0 で書き直した)。
 
 公表は v2.7.0 で行う (2026-12-25 オーナー決定)。初めての人が SQLite やインストーラーの前に触ることになるので、README のクイックスタートに、試すための構成であることと PostgreSQL が要ることを書いてある。
@@ -195,7 +198,18 @@
 - [x] **(v2.7.4)** Sources の AI の検査で、大きな取り込み元も続きを読めるようにし、読んでいないファイルを出す (2026-12-27 オーナー要望。impeccable が 4 回の枠で読み切れなかったため)。読む順と分け方は `sources/reading.rs`。
 - [x] **(v2.7.4)** Child の place のフォルダを、Child の許可に合わせ続けられるようにする (2026-12-27 オーナー要望。Child を広げても Places が古いままで、`place cwd outside roots` になったため)。印は設定ではなく `children.json` に持つ (前の版で起動できるように)。今ある place は自動で広げない。
 - [x] **(v2.7.4)** 会話の途中で effort か toolset を変えても、同じセッションを続ける (2026-12-27 オーナー報告)。
+- [ ] ChatGPT や Gemini アプリの会話を、公式のエクスポートのファイルから取り込めるようにする (2026-12-28 オーナー提案)。今の Imports は、CLI とエディタが端末に残した記録だけを読む。
+  - ChatGPT: 設定の Data controls › Export data の ZIP。会話の JSON は 1 ファイルのものと、複数に分かれたものがある。
+  - Gemini: Google Takeout の My Activity › Gemini Apps。会話ごとにまとまっているか、JSON で出るかは資料で食い違うので、実物で確かめてから決める。
+  - 決めること: 画面からのアップロードと大きさの上限、画像の扱い、取り込んだ会話の続け方。非公式の API や画面の読み取りは使わない。
+- [x] **(v2.8.0)** スマートフォンの Console のメニューを Chat と同じ左の引き出しにし、左上の切り替えで行き来できるようにする。Chat から、選んでいない AI の利用枠も見られるようにする (2026-12-28 オーナー要望)。
+- [x] **(v2.8.0)** 利用制限の後に自動で続く会話の印を一覧に付け、左のメニューに動いている会話の数を出す (2026-12-28 オーナー要望)。
+- [x] **(v2.8.0)** Child に登録した MCP (UE など) を、画面の操作だけで Child の turn から使えるようにする。画面で保存した MCP が turn で失敗する不具合の修正、HTTP の登録、Toolset と alias での `child:<名前>` の選択 (2026-12-29 オーナー要望)。試験用の HTTP と stdio の MCP で端から端まで確認し、実機の動作はオーナーが確認 (2026-12-30)。
+- [ ] 文字の入力欄と、`Skip` などの控えめなボタンの見た目を整える (2026-12-28 オーナー要望。急がない)。Console 全体で共有する部品なので、`Get started` だけでなく、全部の画面で確かめる。
 - [ ] Console と Child の画面を日本語でも使えるようにし、言語を選べるようにする (2026-12-27 オーナー要望)。
+  - [x] **(v2.8.0)** Console とログイン。英語の文を見出しにした表 `assets/console/js/lang/ja.js` で訳す。訳し漏れと使わない訳は `tests/console_languages.mjs` が見つける。
+  - [x] **(v2.8.0)** インストーラーとアンインストーラー。文は `child-app/installer/strings.nsh` に英語と日本語を並べて書く。
+  - [ ] Child の画面、タスクバーのメニュー、スマートフォンの通知の見出し。Host が返すエラー文は最初は英語のまま。
 - [x] **(v2.7.2)** Sources で取り込む skill と plugin を、取り込む前に AI で検査する。
   - きっかけ: 2026-12-21 の [Vercel の告知](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh)。有名な skill と同じ名前の偽物が skills.sh の一覧に載り、パスワードなどを盗むスクリプトを agent に実行させようとした。検査済みの skill でも見逃しが多かった。
   - 案: タイトル生成・判断役と同じ、Host から 1 回だけモデルを呼ぶ部品を使い、モデルは設定で選ぶ。`Preview` と `Update` の差分の画面に、危険度・理由・該当するファイルを出す。結果は commit と内容のハッシュに結び付けて残し、中身が変わったら検査し直す。

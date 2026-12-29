@@ -372,7 +372,7 @@ test("drawer closes with Escape, close control and backdrop and returns focus", 
   for (const dismiss of [
     () => document.fire("keydown", { key: "Escape", preventDefault() {} }),
     () => main.all("button").find((b) => b.getAttribute("aria-label") === "Close chats")?.click(),
-    () => byClass(main, "div", "chat-drawer-backdrop")?.click(),
+    () => byClass(main, "div", "drawer-backdrop")?.click(),
   ]) {
     await toggle.click();
     assert.equal(toggle.getAttribute("aria-expanded"), "true");

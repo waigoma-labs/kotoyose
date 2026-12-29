@@ -13,8 +13,8 @@ use tower_http::trace::TraceLayer;
 use crate::console;
 use crate::routes::{
     admin_api, admin_approval_judge, admin_auto_wake, admin_child_auto, admin_components,
-    admin_crud, admin_library, admin_login, admin_mcp, admin_providers, admin_push, admin_resume,
-    admin_setup, admin_skill_limits, admin_source_inspection, admin_sources,
+    admin_crud, admin_library, admin_login, admin_mcp, admin_password, admin_providers, admin_push,
+    admin_resume, admin_setup, admin_skill_limits, admin_source_inspection, admin_sources,
     admin_sources_settings, admin_storage, admin_title_generation, admin_turn_limit,
     admin_usage_windows, chat, children, declaration_bump, files, files_upload, folders, health,
     host_import, mcp_server, projects, session_settings, sessions, sessions_continue, tags,
@@ -108,7 +108,15 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             delete(admin_api::delete_declaration),
         )
         .route("/admin/machine", get(admin_api::machine))
+        .route(
+            "/admin/password",
+            get(admin_password::get).put(admin_password::put),
+        )
         .route("/admin/setup", get(admin_setup::show))
+        .route(
+            "/admin/setup/{provider}/install",
+            post(admin_setup::install),
+        )
         .route("/admin/push/key", get(admin_push::public_key))
         .route(
             "/admin/push/subscriptions",
@@ -282,7 +290,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/admin/children/enroll", post(children::enroll))
         .route(
             "/admin/children/enrollment",
-            get(children::enrollment_defaults),
+            get(children::enrollment_defaults).post(children::enable_listener),
         )
         .route("/admin/children/{name}", delete(children::delete))
         .route("/admin/children/{name}/update", post(children::update_app))
@@ -302,7 +310,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/admin/pools/state", get(admin_crud::pool_state))
         .route("/admin/reload", post(admin_crud::reload))
-        .route("/admin/browse", get(admin_crud::browse))
+        .route(
+            "/admin/browse",
+            get(admin_crud::browse).post(admin_crud::create_folder),
+        )
         .route("/admin/imports/run", post(host_import::run))
         .route("/admin/imports/collect", post(host_import::collect))
         .route(
@@ -324,6 +335,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/admin/connections/{name}/refresh",
             post(admin_providers::probe),
+        )
+        .route(
+            "/admin/connections/{name}/check",
+            post(admin_providers::check_connection),
         )
         .route("/admin/connections/{name}/login", post(admin_login::start))
         .route(

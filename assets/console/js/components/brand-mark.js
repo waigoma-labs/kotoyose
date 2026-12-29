@@ -1,7 +1,7 @@
 // The Kotoyose mark: a mirrored K and a K drawn back to back (言寄せ, "bringing close"), held by a dot.
 // This is the small cut for 16–32 px (heavier strokes, larger dot). Colours come from the
 // --brand-* tokens. The same markup is pasted into the pages that have no script (the login page,
-// the Child's index.html) and the same geometry is drawn by the Child's tray (child-app/src/mark.rs);
+// the Child's index.html) and the same geometry is drawn by the Child's tray (crates/kotoyose-tray/src/mark.rs);
 // tests/brand_mark.mjs keeps them in step.
 import { svgEl } from "../core/dom.js";
 

@@ -2,6 +2,7 @@
 
 import { pageHeader } from "../../components/page.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { continueSource, loadDetail, openExecutionPeek } from "./detail.js";
 import { fetchSessionsPage, pageItems, sessionsCard } from "./list.js";
 import { parseRoute } from "./routes.js";
@@ -47,9 +48,9 @@ export async function renderExecutions(main, { rest, config }) {
   });
   main.append(
     pageHeader({
-      title: "Executions",
-      subtitle: "Browse conversations, inspect turns, and follow live activity.",
-      actions: el("a", { class: "btn", href: "#/usage" }, "View usage"),
+      title: t("Executions"),
+      subtitle: t("Browse conversations, inspect turns, and follow live activity."),
+      actions: el("a", { class: "btn", href: "#/usage" }, t("View usage")),
     }),
     list,
   );

@@ -932,7 +932,7 @@ fn turn_accepts_v1_route_model_and_effort_with_legacy_fallbacks() {
 
 #[test]
 fn windows_cli_candidates_cover_default_install_locations_in_order() {
-    let found = windows::cli_candidates("codex", |key| Some(format!("root-{key}").into()));
+    let found = cli_binary::windows_candidates("codex", |key| Some(format!("root-{key}").into()));
     let expected = [
         ["root-USERPROFILE", ".local", "bin", "codex.exe"].as_slice(),
         &["root-APPDATA", "npm", "codex.cmd"],
@@ -967,8 +967,8 @@ fn windows_cli_candidates_cover_default_install_locations_in_order() {
     .map(|parts| parts.iter().collect::<PathBuf>());
     assert_eq!(found, expected);
     // 未設定や空の環境変数から相対パスの候補を作らない。
-    assert!(windows::cli_candidates("codex", |_| None).is_empty());
-    assert!(windows::cli_candidates("codex", |_| Some("".into())).is_empty());
+    assert!(cli_binary::windows_candidates("codex", |_| None).is_empty());
+    assert!(cli_binary::windows_candidates("codex", |_| Some("".into())).is_empty());
 }
 
 #[test]
@@ -1220,6 +1220,39 @@ fn quota_requires_pinned_command_and_allowed_adapter() {
 
 #[path = "installer_tests.rs"]
 mod installer_tests;
+
+/// 設定画面が保存する形 (`type` が無いもの、`description` が `null` のもの) のまま、turn に渡る。
+#[test]
+fn mcps_saved_by_the_settings_page_reach_the_turn() {
+    use kotoyose_domain::McpServer;
+    let home = setup();
+    let body = json!({
+        "old": {"command":"node","description":null,"args":["tool.js"],"env":{}},
+        "new": {"type":"stdio","command":"node","description":"Tool","args":[],"env":{}},
+        "ue": {"type":"http","url":"http://localhost:8000/mcp","headers":{},"description":null},
+    });
+    let mut saving = policy(home.path()).unwrap();
+    saving.mcp = serde_json::from_value(body).unwrap();
+    let (raw, _) = crate::policy::validate(home.path(), saving, vec!["fake-cli".into()]).unwrap();
+    std::fs::write(home.path().join("policy.json"), raw).unwrap();
+
+    let policy = policy(home.path()).unwrap();
+    let mut payload = turn(home.path());
+    payload["preset"]["mcp_refs"] = json!(["child:old", "new", "child:ue"]);
+    let (_, request) = resolve_turn(home.path(), "host", &policy, &payload).unwrap();
+    assert!(matches!(&request.mcps["old"], McpServer::Stdio { command, .. } if command == "node"));
+    assert!(matches!(request.mcps["new"], McpServer::Stdio { .. }));
+    assert!(
+        matches!(&request.mcps["ue"], McpServer::Http { url, .. } if url == "http://localhost:8000/mcp")
+    );
+
+    payload["preset"]["mcp_refs"] = json!(["child:gone"]);
+    let error = resolve_turn(home.path(), "host", &policy, &payload)
+        .map(|_| ())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no MCP named 'gone'"), "{error}");
+}
 
 #[test]
 fn resolve_turn_skips_reserved_policy_mcp_for_delegation() {

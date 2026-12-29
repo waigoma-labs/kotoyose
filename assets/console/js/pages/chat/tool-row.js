@@ -5,6 +5,7 @@ import { dot, statusChip, statusTone } from "../../components/badge.js";
 import { renderDiff } from "../../components/diff-view.js";
 import { notice } from "../../components/states.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { isImageName } from "./file-panel-model.js";
 import {
   extractToolHeaderDetail,
@@ -87,7 +88,7 @@ function renderInputSection(entry, renderDiffFn) {
   const content = renderer(entry.input, entry, renderDiffFn);
   if (!content) return null;
   return el("div", { class: "chat-tool-section" },
-    el("div", { class: "chat-tool-label small muted" }, "Input"),
+    el("div", { class: "chat-tool-label small muted" }, t("Input")),
     content);
 }
 
@@ -99,8 +100,8 @@ function renderCollapsiblePre(text) {
   let expanded = false;
   const pre = el("pre", { class: "chat-tool-pre mono" }, split.preview);
   const toggleLabel = () => (expanded
-    ? "Show less"
-    : `Show more (${split.hiddenLines} more ${split.hiddenLines === 1 ? "line" : "lines"})`);
+    ? t("Show less")
+    : t`Show more (${split.hiddenLines} more ${split.hiddenLines === 1 ? "line" : "lines"})`);
   const btn = el("button", {
     type: "button",
     class: "btn btn-sm chat-tool-more",
@@ -119,17 +120,17 @@ function renderOutputSection(output, renderDiffFn) {
   if (!output || typeof output !== "object") return null;
   const parts = [];
   if (output.truncated === true) {
-    parts.push(notice("Output truncated", { tone: "warning" }));
+    parts.push(notice(t("Output truncated"), { tone: "warning" }));
   }
   if (typeof output.text === "string" && output.text.length > 0) {
     parts.push(
-      el("div", { class: "chat-tool-label small muted" }, "Output"),
+      el("div", { class: "chat-tool-label small muted" }, t("Output")),
       ...renderCollapsiblePre(output.text),
     );
   }
   if (Array.isArray(output.diffs) && output.diffs.length > 0) {
     parts.push(
-      el("div", { class: "chat-tool-label small muted" }, "Changes"),
+      el("div", { class: "chat-tool-label small muted" }, t("Changes")),
       el("div", { class: "chat-tool-diffs" }, output.diffs.map((diff) => renderDiffFn(diff))),
     );
   }
@@ -152,11 +153,11 @@ function renderHeaderDetail(detail) {
 
 function delegateLinks({ conversationKey, compose }) {
   return [
-    conversationKey ? el("a", { class: "btn btn-sm", href: chatHref(conversationKey) }, "Open") : null,
+    conversationKey ? el("a", { class: "btn btn-sm", href: chatHref(conversationKey) }, t("Open")) : null,
     compose ? el("a", {
       class: "btn btn-sm",
       href: `#/aliases/new?compose=${encodeURIComponent(JSON.stringify(compose))}`,
-    }, "Save as alias") : null,
+    }, t("Save as alias")) : null,
   ].filter(Boolean);
 }
 
@@ -178,9 +179,9 @@ function buildSummaryChildren(entry) {
   const badges = [
     statusBadge,
     exitCode !== null
-      ? el("span", { class: `mono small chat-tool-exit${isError || exitCode !== 0 ? " is-error" : ""}` }, `exit ${exitCode}`)
+      ? el("span", { class: `mono small chat-tool-exit${isError || exitCode !== 0 ? " is-error" : ""}` }, t`exit ${exitCode}`)
       : null,
-    truncated ? el("span", { class: "place-tag chat-tool-truncated-tag" }, "truncated") : null,
+    truncated ? el("span", { class: "place-tag chat-tool-truncated-tag" }, t("truncated")) : null,
   ].filter(Boolean);
 
   return [
@@ -207,7 +208,7 @@ function renderImageSection(entry, renderImage) {
   const path = renderImage ? readImagePath(entry) : null;
   if (!path) return null;
   return el("div", { class: "chat-tool-section" },
-    el("div", { class: "chat-tool-label small muted" }, "Image (the file as it is now)"),
+    el("div", { class: "chat-tool-label small muted" }, t("Image (the file as it is now)")),
     renderImage(path));
 }
 

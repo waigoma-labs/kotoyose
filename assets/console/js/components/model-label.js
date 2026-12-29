@@ -1,8 +1,9 @@
 import { providerName } from "./provider-names.js";
 import { selectInput, setSelectChoices } from "./form.js";
-import { effortStepsFor, findModel } from "../core/model-catalog.js";
+import { t } from "../core/i18n.js";
+import { effortStepsFor, findModel, rawModelId } from "../core/model-catalog.js";
 
-export { findModel };
+export { effortStepsFor, findModel };
 
 // A release date in an id ("claude-opus-4-5-20251101") says nothing a label needs.
 const DATE_TOKEN = /-\d{8}(?=-|$)/g;
@@ -12,8 +13,7 @@ const DATE_TOKEN = /-\d{8}(?=-|$)/g;
  * server labels a dated id with the id itself, so that label counts as none. The id stays searchable in the pickers.
  */
 export function modelLabel(catalogModel) {
-  const ref = catalogModel.model_ref ?? "";
-  const id = catalogModel.model ?? ref.slice(ref.indexOf("/") + 1);
+  const id = rawModelId(catalogModel);
   const { label } = catalogModel;
   if (label && !(label === id && id.match(DATE_TOKEN))) return label;
   const undated = id.replace(DATE_TOKEN, "");
@@ -34,13 +34,13 @@ export function modelWithEffortLabel(catalog, ref, effort) {
 export function modelChoices(catalog) {
   return [
     ...(catalog?.models || []).map((model) => ({ value: model.model_ref, label: modelLabel(model) })),
-    ...(catalog?.combos || []).map(({ name }) => ({ value: name, label: `${name} (combo)` })),
+    ...(catalog?.combos || []).map(({ name }) => ({ value: name, label: t`${name} (combo)` })),
   ];
 }
 
 export function modelEffortInput(catalog, modelInput, value) {
-  const choices = () => [{ value: "", label: "default" }, ...effortStepsFor(catalog, modelInput.value)];
-  const effort = selectInput(value ?? "", choices(), { "aria-label": "Effort" });
+  const choices = () => [{ value: "", label: t("default") }, ...effortStepsFor(catalog, modelInput.value)];
+  const effort = selectInput(value ?? "", choices(), { "aria-label": t("Effort") });
   modelInput.addEventListener("change", () => {
     effort.value = "";
     setSelectChoices(effort, choices());

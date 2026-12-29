@@ -109,8 +109,16 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
         include_str!("../../assets/console/js/core/dom.js"),
     ),
     (
+        "/js/console/core/i18n.js",
+        include_str!("../../assets/console/js/core/i18n.js"),
+    ),
+    (
         "/js/console/core/format.js",
         include_str!("../../assets/console/js/core/format.js"),
+    ),
+    (
+        "/js/console/core/folder-path.js",
+        include_str!("../../assets/console/js/core/folder-path.js"),
     ),
     (
         "/js/console/core/touch.js",
@@ -139,6 +147,10 @@ const CONSOLE_MODULES: &[(&str, &str)] = &[
     (
         "/js/console/components/form.js",
         include_str!("../../assets/console/js/components/form.js"),
+    ),
+    (
+        "/js/console/components/icons.js",
+        include_str!("../../assets/console/js/components/icons.js"),
     ),
     (
         "/js/console/components/folder-browser.js",
@@ -254,6 +266,7 @@ fn router(web: Web) -> Router {
                         include_str!("../../assets/console/css/base.css"),
                         include_str!("../../assets/console/css/components.css"),
                         include_str!("../../assets/console/css/components/image-lightbox.css"),
+                        include_str!("../../assets/console/css/components/drawer.css"),
                         include_str!("../../assets/console/css/pages/login.css"),
                         include_str!("../../assets/console/css/pages/dashboard.css"),
                         include_str!("../../assets/console/css/pages/providers.css"),

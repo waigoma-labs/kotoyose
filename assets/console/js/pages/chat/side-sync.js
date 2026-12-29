@@ -4,6 +4,7 @@
 
 import { newRequestId as makeRequestId } from "./helpers.js";
 import { api as consoleApi } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { loadSideWeb, saveSideWeb } from "./chat-preferences.js";
 import { isTooLong, mergeTurns, sameSelection, settleSideChoice, sideTools } from "./side-model.js";
@@ -211,13 +212,13 @@ export function createSideSync({
     live.stopSent = true;
     try {
       const answer = await api.cancelTurn(live.record.turnId, STOP_ORIGIN);
-      if (answer?.cancelled === false) throw new Error("the answer is not running any more");
+      if (answer?.cancelled === false) throw new Error(t("the answer is not running any more"));
     } catch (error) {
       if (stream !== live) return;
       live.stopSent = false;
       live.stopRequested = false;
       state.stopping = false;
-      state.sendError = `Could not stop: ${error.message}`;
+      state.sendError = t`Could not stop: ${error.message}`;
       emit();
     }
   }
@@ -429,7 +430,7 @@ export function createSideSync({
       const question = String(text).trim();
       if (!question || !canAsk()) return false;
       if (isTooLong(question)) {
-        state.sendError = "That question is too long (32 KB at most).";
+        state.sendError = t("That question is too long (32 KB at most).");
         emit();
         return false;
       }
@@ -480,7 +481,7 @@ export function createSideSync({
         state.model = null;
       } catch (error) {
         if (asked !== epoch) return;
-        state.sendError = `Could not start a new side chat: ${error.message}`;
+        state.sendError = t`Could not start a new side chat: ${error.message}`;
       }
       state.resetting = false;
       emit();

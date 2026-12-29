@@ -46,6 +46,7 @@ api.tools = api.children = api.secrets = async () => ({});
 api.providerDeclarations = async () => declarationCatalog;
 let rows = fixture;
 api.connections = async () => ({ connections: rows });
+api.checkConnection = async () => ({ auth: "ok" });
 
 let teardown;
 async function show(hash, { wide = false, refresh = async () => {} } = {}) {
@@ -75,7 +76,8 @@ test("groups, naming, search, and wide default selection", async () => {
   assert.ok(main.classList.contains("main--split"));
   assert.equal(location.hash, "#/providers");
   assert.equal(classes("page-sub", "p")[0].textContent, "What runs turns, how it signs in, and what children may install.");
-  assert.deepEqual(list().all("h3").map((h) => h.textContent), ["Needs attention", "Ready", "Not set up"]);
+  assert.deepEqual(list().all("h3").map((h) => h.textContent), ["Needs attention", "Ready", "Not set up", "Other providers"]);
+  assert.match(list().all("section").at(-1).textContent, /OpenAI-compatible API/, "what is not a supported tool comes last");
   const [claude, codex] = listLinks();
   assert.match(claude.textContent, /Claude Code.*Anthropic.*1$/);
   assert.match(codex.textContent, /Codex.*OpenAI.*1$/);
@@ -179,14 +181,14 @@ test("custom declarations keep their own route and follow their provider's conne
     assert.equal(location.hash, "#/providers/example-cli");
 
     await show(location.hash);
-    assert.match(group("Not set up").textContent, /Example CLI.*Custom.*0/);
+    assert.match(group("Other providers").textContent, /Example CLI.*Custom.*0/);
     assert.match(detail().textContent, /Offered to children.*Example · Custom.*linux-x64 · mcp/);
     const edit = detail().all("a").find((link) => link.textContent === "Edit");
     assert.equal(edit.getAttribute("href"), "#/providers/custom/example-decl");
 
     rows = [...fixture, sub("example-sub", "example-cli", "ok")];
     await show(edit.getAttribute("href"));
-    assert.match(group("Ready").textContent, /Example CLI.*Custom.*1/);
+    assert.match(group("Other providers").textContent, /Ready.*Example CLI.*Custom.*1/);
     assert.deepEqual(uploads, [document], "opening the edit route does not write");
     assert.equal(detail().all("h2")[0].textContent, "Example CLI");
     await button("Save").fire("click");
@@ -212,7 +214,7 @@ test("custom declarations keep their own route and follow their provider's conne
     assert.equal(location.hash, "#/providers/example-cli");
     assert.doesNotMatch(detail().textContent, /Offered to children/);
     assert.equal(detail().all("h2")[0].textContent, "example-cli");
-    assert.match(group("Ready").textContent, /example-cli.*Custom.*1/i);
+    assert.match(group("Other providers").textContent, /Ready.*example-cli.*Custom.*1/i);
   } finally {
     rows = fixture;
     api.providerDeclarations = async () => declarationCatalog;
@@ -229,15 +231,15 @@ test("check now checks only this provider and provider order saves a swap", asyn
 
   const saves = [];
   api.saveProviderOrder = async (ids) => { saves.push(ids); };
-  rows = [sub("claude-sub", "claude", "ok"), sub("codex-sub", "codex", "logged_out"), moreConnections.find(({ id }) => id === "endpoint")];
-  await show("#/providers/openai_compat");
+  rows = [sub("claude-sub", "claude", "ok"), sub("codex-sub", "codex", "logged_out"), sub("cursor-sub", "cursor", "ok")];
+  await show("#/providers/cursor");
   const menu = button("⋯");
   await menu.fire("click");
   assert.equal(button("Move down", document.body).disabled, true);
   await button("Move up", document.body).fire("click");
-  assert.deepEqual(saves, [["openai_compat", "codex", "claude", ...providerOrder.slice(3)]]);
+  assert.deepEqual(saves, [["cursor", "codex", "openai_compat", "antigravity", "claude", ...providerOrder.slice(5)]]);
   assert.deepEqual(listLinks().slice(0, 3).map((link) => link.getAttribute("href")),
-    ["#/providers/codex", "#/providers/openai_compat", "#/providers/claude"]);
+    ["#/providers/codex", "#/providers/cursor", "#/providers/claude"]);
   assert.equal(document.activeElement, menu);
   await menu.fire("click");
   assert.equal(button("Move up", document.body).disabled, true);
@@ -386,6 +388,58 @@ test("creating a connection in the OpenAI-compatible API pane stores the OpenAI 
     data_policy: "no_training", show_quota: true,
   }]]);
   assert.equal(location.hash, "#/providers/openai_compat/connection/openai-apikey");
+});
+
+test("a new connection is saved only when it works", async () => {
+  rows = moreConnections;
+  api.secrets = async () => ({ secrets: [{ name: "http-key", set: true }] });
+  const writes = [];
+  api.putConnection = async (...args) => writes.push(args);
+  const checks = [];
+  try {
+    api.checkConnection = async (name, body) => { checks.push([name, body.auth.kind]); return { auth: "logged_out" }; };
+    await show("#/providers/openai_compat/connection/new");
+    await submit("Create");
+    assert.match(detail().textContent, /key was not accepted/);
+    assert.deepEqual([checks, writes], [[["openai-apikey", "api_key"]], []]);
+    // It could not be asked: the owner decides.
+    api.checkConnection = async () => ({ auth: "unknown", last_error: "API endpoint unreachable" });
+    await submit("Create");
+    assert.match(detail().textContent, /API endpoint unreachable Nothing was saved yet/);
+    assert.equal(writes.length, 0);
+    await button("Save anyway", detail()).fire("click");
+    assert.equal(writes.length, 1);
+  } finally {
+    api.checkConnection = async () => ({ auth: "ok" });
+  }
+  // A subscription is signed in first, and the Host saves it.
+  const started = [];
+  api.startConnectionLogin = async (id, body) => { started.push([id, body.auth.kind]); return { session_id: "s", status: "succeeded" }; };
+  await show("#/providers/claude/connection/new");
+  await submit("Create");
+  assert.deepEqual(started, [["claude-sub-2", "subscription"]]);
+  assert.equal(writes.length, 1);
+  assert.equal(location.hash, "#/providers/claude/connection/claude-sub-2");
+});
+
+test("a saved connection is no longer marked as unsaved while the page loads again", async () => {
+  rows = moreConnections;
+  let answer;
+  let reload;
+  api.putConnection = () => new Promise((resolve) => { answer = resolve; });
+  await show("#/providers/claude/connection/claude-key", { refresh: () => new Promise((resolve) => { reload = resolve; }) });
+  await change(control("input", "Base URL"), "https://api.example.com");
+  const mark = classes("unsaved", "span", detail())[0];
+  assert.equal(mark.hidden, false);
+  const done = submit();
+  await Promise.resolve();
+  assert.ok(button("Saving…", detail()));
+  answer({});
+  for (let i = 0; i < 10 && !reload; i += 1) await Promise.resolve();
+  assert.equal(mark.hidden, true);
+  assert.equal(button("Save", detail()).disabled, true);
+  reload();
+  await done;
 });
 
 test("connection editor lays its fields out as property rows", async () => {
@@ -563,7 +617,7 @@ test("direct HTTP connections share a provider and the dashboard links open its 
   await show("#/providers/openai_compat");
   assert.equal(listLinks().some((link) => link.getAttribute("href") === "#/providers/openai"), false);
   assert.equal(listLinks().some((link) => link.getAttribute("href") === "#/providers/local"), false);
-  assert.match(listLinks()[0].textContent, /OpenAI-compatible API.*2$/);
+  assert.match(listLinks().find((link) => link.getAttribute("href") === "#/providers/openai_compat").textContent, /OpenAI-compatible API.*2$/);
   assert.deepEqual(classes("connection-row", "a").map((link) => link.getAttribute("href")), hashes);
 
   api.poolState = async () => ({ pools: {} });

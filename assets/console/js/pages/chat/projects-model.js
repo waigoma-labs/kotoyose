@@ -1,8 +1,9 @@
 // チャットサイドバーのプロジェクト別グルーピングと新規チャット初期選択の DOM 非依存モデル。
 
+import { t } from "../../core/i18n.js";
 import { compareText } from "../../core/tag-view.js";
 
-const NO_PROJECT_TITLE = "No project";
+const NO_PROJECT_TITLE = t("No project");
 
 const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
 

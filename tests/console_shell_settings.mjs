@@ -4,6 +4,7 @@ import { flush, installFakeDom } from "./support/fake-dom.mjs";
 import { api } from "../assets/console/js/core/api.js";
 import { el } from "../assets/console/js/core/dom.js";
 import { isPeekOpen } from "../assets/console/js/components/peek.js";
+import { showMenu } from "../assets/console/js/components/left-menus.js";
 import { renderSidebar } from "../assets/console/js/components/nav.js";
 import { replaceChatHash } from "../assets/console/js/pages/chat/helpers.js";
 
@@ -29,6 +30,61 @@ test("left_nav_keeps_children_and_places_and_drops_host_and_settings_group", () 
   assert.ok(findLink(sidebar, "#/places"));
   assert.ok(!findLink(sidebar, "#/machine"));
   assert.ok(!sidebar.all("span").some((node) => node.textContent === "Settings"));
+});
+
+const phone = (t) => {
+  const original = globalThis.matchMedia;
+  globalThis.matchMedia = (query) => ({ matches: query.startsWith("(max-width") });
+  t.after(() => { globalThis.matchMedia = original; });
+};
+const isMenuOpen = (sidebar) => sidebar.all("div").find((node) => node.className === "sidebar-drawer").getAttribute("data-drawer-open") === "";
+const view = (sidebar, id) => sidebar.all("button").find((node) => node.getAttribute("data-view") === id);
+
+test("the menu is a drawer: its button opens it, and a link, Escape or its close button closes it", async () => {
+  const sidebar = mountSidebar();
+  const toggle = sidebar.all("button").find((node) => node.getAttribute("aria-label") === "Menu");
+  for (const dismiss of [
+    () => findLink(sidebar, "#/usage").fire("click", { bubbles: true, target: findLink(sidebar, "#/usage") }),
+    () => document.fire("keydown", { key: "Escape", preventDefault() {} }),
+    () => sidebar.all("button").find((node) => node.getAttribute("aria-label") === "Close menu").click(),
+  ]) {
+    await toggle.click();
+    assert.equal(isMenuOpen(sidebar), true);
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    await dismiss();
+    assert.equal(isMenuOpen(sidebar), false);
+  }
+  sidebar.dispose();
+});
+
+test("on a phone the switch at the top of the menu goes to the chat list, and stays until it is there", async (t) => {
+  phone(t);
+  const { body } = installFakeDom();
+  globalThis.location = { hash: "#/usage" };
+  const sidebar = renderSidebar({ current: "usage", counts: {}, chatHash: "#/chat/last" });
+  body.append(sidebar);
+  showMenu("console");
+  assert.equal(isMenuOpen(sidebar), true);
+  assert.equal(view(sidebar, "console").getAttribute("aria-checked"), "true");
+  await view(sidebar, "chat").click();
+  assert.equal(location.hash, "#/chat/last");
+  assert.equal(isMenuOpen(sidebar), true);
+  sidebar.dispose();
+
+  const { provideMenu } = await import("../assets/console/js/components/left-menus.js");
+  let opened = 0;
+  const withdraw = provideMenu("chat", () => { opened += 1; });
+  assert.equal(opened, 1, "the Chat page shows its list as it arrives");
+  // On the Chat page itself nothing is left: the two menus only change places.
+  const onChat = renderSidebar({ current: "chat", counts: {} });
+  body.append(onChat);
+  showMenu("console");
+  await view(onChat, "chat").click();
+  assert.equal(location.hash, "#/chat/last");
+  assert.equal(isMenuOpen(onChat), false);
+  assert.equal(opened, 2);
+  withdraw();
+  onChat.dispose();
 });
 
 test("account_button_shows_host_name_and_version", () => {
@@ -163,7 +219,7 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("settings_route_shows_back_link_and_the_settings_pages", () => {
     assert.equal(backLink().getAttribute("href"), "#/dashboard");
     assert.deepEqual(sidebar().all("a").filter((node) => node.getAttribute("data-nav")).map((node) => node.textContent),
-      ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
+      ["General", "AI helpers", "Limits", "Secrets", "Connect other apps", "Updates", "Advanced"]);
     assert.deepEqual(sidebar().all("span").filter((node) => node.className === "nav-section-label").map((node) => node.textContent), ["Basics", "Access", "System"]);
     assert.equal(app.all("h1")[0].textContent, "Updates");
   });
@@ -194,9 +250,9 @@ test("Console entry point and Settings navigation", async (t) => {
   await t.test("old_hashes_redirect_to_settings_routes_keeping_sub_paths", async () => {
     for (const [legacy, canonical] of [
       ["endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
-      ["machine", "advanced"], ["secrets", "secrets"], ["limits", "advanced"],
+      ["machine", "advanced"], ["secrets", "secrets"], ["limits", "limits"],
       ["settings/endpoint/clients/a%20b?probe=1", "apps/clients/a%20b?probe=1"],
-      ["settings/automation", "helpers"], ["settings/limits", "advanced"], ["settings/system", "advanced"],
+      ["settings/automation", "helpers"], ["settings/system", "advanced"],
     ]) {
       await navigate(`#/${legacy}`);
       assert.equal(location.hash, `#/settings/${canonical}`);
@@ -225,7 +281,7 @@ test("Console entry point and Settings navigation", async (t) => {
     assert.equal(location.hash, "#/settings");
     const main = document.getElementById("main");
     assert.equal(main.all("h1")[0].textContent, "Settings");
-    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Secrets", "Connect other apps", "Updates", "Advanced"]);
+    assert.deepEqual(main.all("strong").map((node) => node.textContent), ["General", "AI helpers", "Limits", "Secrets", "Connect other apps", "Updates", "Advanced"]);
     assert.match(main.textContent, /2 need a model/);
     assert.match(main.textContent, /2\.4\.10 is available/);
     await navigate("#/settings/secrets");

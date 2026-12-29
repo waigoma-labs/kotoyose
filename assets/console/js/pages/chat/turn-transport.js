@@ -1,5 +1,6 @@
 // Reconnectable SSE transport loop for Console chat turns (no DOM, no store state).
 
+import { t } from "../../core/i18n.js";
 import { readSseStream } from "./sse.js";
 
 export const RECONNECT_DELAYS_MS = Object.freeze([0, 50, 200, 500, 1000]);
@@ -93,6 +94,6 @@ export async function runTurnStream({
       onComplete();
       return;
     }
-    if (!(await waitRetryOrFail(new Error("Connection lost")))) return;
+    if (!(await waitRetryOrFail(new Error(t("Connection lost"))))) return;
   }
 }

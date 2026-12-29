@@ -14,7 +14,6 @@ pub const ROOT_PARENT: &str = "Workspace folder paths cannot contain '..'.";
 pub const ROOT_MISSING: &str = "A workspace folder is missing or unreadable.";
 pub const ROOT_INVALID: &str = "A workspace folder path is invalid.";
 pub const ADAPTER_MISSING: &str = "You can only add adapters detected on this machine.";
-pub const MCP_INVALID: &str = "Check MCP names, commands, arguments, and environment variables.";
 pub const MCP_NAME_INVALID: &str =
     "Use 1 to 64 ASCII letters, digits, '_', '.', or '-' for MCP names.";
 pub const POLICY_CONTROL_CHARS: &str =

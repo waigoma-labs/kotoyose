@@ -2,13 +2,14 @@
 
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { selectInput, setSelectChoices } from "../../components/form.js";
 import { errorLine } from "../../components/states.js";
 import { secretChoices } from "./add-flow-fields.js";
 import { defaultTokenState, DEFAULT_TOKEN_NONE_LABEL, secretNamesFrom } from "./model.js";
 
-const MISSING_TEXT = "Secret not found — requests run without a token";
-const HINT = "Used for GitHub sources that don't set their own token.";
+const MISSING_TEXT = t("Secret not found — requests run without a token");
+const HINT = t("Used for GitHub sources that don't set their own token.");
 const SAVED_MS = 3000;
 
 /** 設定行を作る。設定そのものを読めなかったときは行ごと表示しない (一覧の邪魔をしない)。 */
@@ -45,7 +46,7 @@ export function createDefaultTokenRow({ isActive = () => true } = {}) {
     try {
       const result = await api.saveSourcesGithubToken(next);
       if (!isActive()) return;
-      draw(defaultTokenState(result), "Saved.");
+      draw(defaultTokenState(result), t("Saved."));
     } catch (failure) {
       if (!isActive()) return;
       select.value = current;
@@ -57,7 +58,7 @@ export function createDefaultTokenRow({ isActive = () => true } = {}) {
 
   root.append(
     el("div", { class: "default-token-line" },
-      el("label", { class: "field-label", for: "default-github-token" }, "Default GitHub token"),
+      el("label", { class: "field-label", for: "default-github-token" }, t("Default GitHub token")),
       select, status),
     el("p", { class: "hint" }, HINT),
     error,

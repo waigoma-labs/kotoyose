@@ -7,6 +7,7 @@ import { icon } from "../../components/icons.js";
 import { errorLine, loadingState } from "../../components/states.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { loadSendKey } from "./chat-preferences.js";
 import { sendKeyHint, shouldSubmitOnEnter, softKeyboardVisible } from "./enter-policy.js";
@@ -62,11 +63,11 @@ export function mountSideChatPanel({
   // One view per turn, built once: an opened Thinking row and a focused button stay as they are.
   const views = new Map();
 
-  const newButton = iconButton("plus", "New side chat", () => startNew(), {
-    title: "New side chat: delete this one and start again",
+  const newButton = iconButton("plus", t("New side chat"), () => startNew(), {
+    title: t("New side chat: delete this one and start again"),
     extra: "chat-sidechat-new",
   });
-  const context = "Follows the main conversation.";
+  const context = t("Follows the main conversation.");
   const head = el("div", { class: "chat-sidechat-head", hidden: true },
     el("span", { class: "chat-sidechat-context", title: context }, context), newButton);
 
@@ -74,18 +75,18 @@ export function mountSideChatPanel({
   const list = el("div", { class: "chat-sidechat-turns" });
   // As the conversation's own message list: a log that does not read out every piece of text.
   const log = el("div", {
-    class: "chat-sidechat-log", role: "log", "aria-live": "off", "aria-label": "Side chat messages", tabindex: "0",
+    class: "chat-sidechat-log", role: "log", "aria-live": "off", "aria-label": t("Side chat messages"), tabindex: "0",
   }, intro, list);
 
   const reasonLine = el("p", { class: "hint chat-sidechat-reason", role: "status", hidden: true });
   const sendError = el("div", { class: "chat-sidechat-error" });
   const note = el("p", { class: "hint chat-sidechat-note", hidden: true });
   const input = el("textarea", {
-    class: "input chat-input", rows: 1, placeholder: "Ask a side question…", "aria-label": "Side question",
+    class: "input chat-input", rows: 1, placeholder: t("Ask a side question…"), "aria-label": t("Side question"),
   });
   const sendButton = el("button", { type: "button", class: "btn btn-primary chat-sidechat-send" });
   const picker = mountSideModelPicker({ onPick: (choice) => onChoose(choice) });
-  const webButton = iconButton("globe", "Web search", () => onWeb(!state.web), { extra: "chat-sidechat-web" });
+  const webButton = iconButton("globe", t("Web search"), () => onWeb(!state.web), { extra: "chat-sidechat-web" });
   // Shown while the picked model is not the one that answered so far.
   const switchNote = el("p", { class: "hint chat-sidechat-switch", role: "status", hidden: true });
   // Not a <form>: Enter is handled here, and the composer stays the page's one form.
@@ -127,9 +128,9 @@ export function mountSideChatPanel({
   async function startNew() {
     const asked = state.key;
     if (state.turns.some((turn) => turn.response) && !(await confirm({
-      title: "Start a new side chat?",
-      message: "This side chat's questions and answers are deleted. The main conversation is not changed.",
-      confirmLabel: "New side chat",
+      title: t("Start a new side chat?"),
+      message: t("This side chat's questions and answers are deleted. The main conversation is not changed."),
+      confirmLabel: t("New side chat"),
     }))) return;
     // Another conversation was opened while the question was on screen.
     if (state.key !== asked) return;
@@ -144,8 +145,8 @@ export function mountSideChatPanel({
     if (face !== running) {
       face = running;
       sendButton.replaceChildren(icon(running ? "stop" : "arrow-up"));
-      sendButton.setAttribute("aria-label", running ? "Stop" : "Send question");
-      sendButton.setAttribute("title", running ? "Stop" : "Send question");
+      sendButton.setAttribute("aria-label", running ? t("Stop") : t("Send question"));
+      sendButton.setAttribute("title", running ? t("Stop") : t("Send question"));
       sendButton.className = `btn ${running ? "btn-danger" : "btn-primary"} chat-sidechat-send`;
     }
     sendButton.disabled = running ? Boolean(state.stopping) : Boolean(state.resetting) || !input.value.trim();
@@ -159,13 +160,13 @@ export function mountSideChatPanel({
     view.tailNode = el("div", { class: "chat-msg-tail" });
     const status = el("span", { class: "sr-only", role: "status" });
     view.actions = el("div", { class: "chat-sidechat-actions", hidden: true },
-      actionButton("copy", "Copy", status, async () => {
+      actionButton("copy", t("Copy"), status, async () => {
         const ok = await writeClipboard(view.turn.response);
-        return { ok, said: ok ? "Copied" : "Copy failed" };
+        return { ok, said: ok ? t("Copied") : t("Copy failed") };
       }),
-      actionButton("insert", "Add to message", status, () => {
+      actionButton("insert", t("Add to message"), status, () => {
         onAdd(view.turn.response);
-        return { ok: true, said: "Added to the message" };
+        return { ok: true, said: t("Added to the message") };
       }),
       status);
     view.node = el("article", { class: "chat-sidechat-turn", "data-focus-key": turn.id },
@@ -179,10 +180,10 @@ export function mountSideChatPanel({
       run();
       openingFocus(input)?.focus();
     }, { extra: "chat-sidechat-again" });
-    const retry = () => (state.supported ? again("retry", "Try again", () => onRetry(turn.id)) : null);
+    const retry = () => (state.supported ? again("retry", t("Try again"), () => onRetry(turn.id)) : null);
     if (turn.status === "in_progress") return [view.indicator.node];
-    if (turn.status === "unsent") return [errorLine("Couldn't confirm that this question was sent."), retry()];
-    if (turn.status === "lost") return [errorLine("Lost the connection to this answer."), again("sync", "Reconnect", onReconnect)];
+    if (turn.status === "unsent") return [errorLine(t("Couldn't confirm that this question was sent.")), retry()];
+    if (turn.status === "lost") return [errorLine(t("Lost the connection to this answer.")), again("sync", t("Reconnect"), onReconnect)];
     const nodes = buildTurnTail({ status: turn.status, hasText: Boolean(turn.response), errorMessage: turn.error });
     return turn.status === "failed" ? [...nodes, retry()] : nodes;
   }
@@ -213,7 +214,7 @@ export function mountSideChatPanel({
       view.tailNode.replaceChildren(...tailOf(view, turn).filter(Boolean));
     }
     for (const button of view.tailNode.querySelectorAll("button")) {
-      button.disabled = button.getAttribute("aria-label") === "Try again" && Boolean(state.running || state.resetting);
+      button.disabled = button.getAttribute("aria-label") === t("Try again") && Boolean(state.running || state.resetting);
     }
     view.actions.hidden = live || !turn.response;
   }
@@ -243,17 +244,17 @@ export function mountSideChatPanel({
 
   function introNodes() {
     if (state.phase === "none" || state.phase === "unsaved") {
-      return [el("p", { class: "hint" }, "Side chat is available after your first message.")];
+      return [el("p", { class: "hint" }, t("Side chat is available after your first message."))];
     }
     const nodes = [];
     if (state.loadError) {
-      nodes.push(errorLine(`Could not load the side chat: ${state.loadError}`),
-        iconButton("retry", "Retry", () => onReload()));
+      nodes.push(errorLine(t`Could not load the side chat: ${state.loadError}`),
+        iconButton("retry", t("Retry"), () => onReload()));
     } else if (state.phase === "loading") {
       nodes.push(loadingState());
     } else if (state.supported && !state.turns.length) {
-      nodes.push(el("p", { class: "hint" }, "Ask about the current conversation without interrupting it."),
-        el("p", { class: "hint" }, `${sideTools(state.model, state.choice).files ? "It can read files but not change them" : "It cannot read or change files"}, and nothing is added to the main conversation.`));
+      nodes.push(el("p", { class: "hint" }, t("Ask about the current conversation without interrupting it.")),
+        el("p", { class: "hint" }, t`${sideTools(state.model, state.choice).files ? t("It can read files but not change them") : t("It cannot read or change files")}, and nothing is added to the main conversation.`));
     }
     return nodes;
   }
@@ -278,13 +279,13 @@ export function mountSideChatPanel({
     const message = state.sendError ?? "";
     if (sendError.textContent !== message) sendError.replaceChildren(...(message ? [errorLine(message)] : []));
     note.hidden = !(ready && state.supported && !state.turns.length && !state.sideKey);
-    note.textContent = note.hidden ? "" : "The first question re-reads this conversation, so it uses more in long conversations.";
+    note.textContent = note.hidden ? "" : t("The first question re-reads this conversation, so it uses more in long conversations.");
     picker.update({
       model: state.supported ? state.model : null, choice: state.choice ?? null, disabled: Boolean(state.resetting),
     });
     webButton.hidden = !(state.supported && sideTools(state.model, state.choice).web);
     webButton.setAttribute("aria-pressed", String(Boolean(state.web)));
-    webButton.setAttribute("title", state.web ? "Web search is on" : "Web search is off");
+    webButton.setAttribute("title", state.web ? t("Web search is on") : t("Web search is off"));
     const current = state.model?.current;
     const next = sideSelection(state.model, state.choice);
     // Another connection cannot resume the session either, so it re-reads too.
@@ -292,7 +293,7 @@ export function mountSideChatPanel({
       : next.connection && current.connection && next.connection !== current.connection ? "connection" : null;
     const switching = Boolean(state.supported && state.sideKey && switched);
     switchNote.hidden = !switching;
-    switchNote.textContent = switching ? `The next question re-reads the context with this ${switched}, so it uses more.` : "";
+    switchNote.textContent = switching ? t`The next question re-reads the context with this ${switched}, so it uses more.` : "";
     // A running answer can always be stopped.
     box.hidden = !(ready && (state.supported || state.running));
     input.setAttribute("title", sendKeyHint(loadSendKey()));
@@ -319,7 +320,7 @@ export function mountSideChatPanel({
       }
       render();
     },
-    summary: () => (state.running ? { parts: [{ text: "Answering…", tone: "" }] } : null),
+    summary: () => (state.running ? { parts: [{ text: t("Answering…"), tone: "" }] } : null),
     cleanup() {
       picker.close();
       for (const view of views.values()) view.indicator?.stop();

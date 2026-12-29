@@ -156,6 +156,13 @@ const modelConfig = {
   },
 };
 
+test("Chat shows how many chats are at work, and nothing for none", () => {
+  const countOf = (counts) => renderSidebar({ current: "usage", config: modelConfig, counts })
+    .all("span").find((n) => n.getAttribute("data-count") === "chat").textContent;
+  assert.equal(countOf({ running: 3 }), "3");
+  assert.equal(countOf({}), "");
+});
+
 test("sidebar follows the regrouped menu order", () => {
   assert.deepEqual(NAV_GROUPS.map(({ label, items }) => [label, items.map(({ label }) => label)]), [
     [undefined, ["Dashboard", "Chat"]],
@@ -454,6 +461,31 @@ test("toolset_form_saves_its_fields", async () => {
   }]]);
 });
 
+test("a toolset is duplicated with its settings and tags under a free name", async () => {
+  const puts = [];
+  const tagged = [];
+  api.putToolset = async (...args) => puts.push(args);
+  api.tags = async () => ({ tags: { toolset: { dev: ["work"] } } });
+  api.putTags = async (...args) => { tagged.push(args); return { tags: args[2] }; };
+  const dev = { description: "Dev tools", prompts: ["house"], mcps: [], skills: [], skills_mode: "inline", delegates: [], approval: "ask-all" };
+  const config = { prompts: { house: {} }, mcps: {}, skills: {}, aliases: {}, toolsets: { dev, "dev-copy": {} } };
+  await mount(renderToolsets, config, ["dev"]);
+  await button("More actions").fire("click");
+  await button("Duplicate", document.body).fire("click");
+  assert.equal(location.hash, "#/toolsets/new?from=dev");
+
+  await mount(renderToolsets, config, ["new"], { query: new URLSearchParams("from=dev") });
+  assert.equal(control("Name").value, "dev-copy-2");
+  assert.match(panel().textContent, /Copied from dev/);
+  await submit();
+  assert.deepEqual(puts, [["dev-copy-2", dev]]);
+  assert.deepEqual(tagged, [["toolset", "dev-copy-2", ["work"]]]);
+
+  // A link to one that is gone is an ordinary new form.
+  await mount(renderToolsets, config, ["new"], { query: new URLSearchParams("from=gone") });
+  assert.equal(control("Name").value, "");
+});
+
 test("place editor lays out Folders and Default folder with their hints", async () => {
   await mount(renderPlaces, { places: { demo: { on: "host", cwd: "/work" } } }, ["demo"], { children: [{ name: "win" }] });
   assert.ok(withClass(panel(), "prop-rows").length);
@@ -704,7 +736,7 @@ test("place roots: the folder picker keeps the shared picker's keyboard, status 
   assert.equal(document.activeElement, dialog.querySelector("input"), "focus moves into the browser");
   assert.match(dialog.textContent, /truncated/i, "a truncated listing says so");
   const section = dialog.querySelector("section");
-  button("Roots", dialog).focus();
+  dialog.all("button").find((node) => node.getAttribute("aria-label") === "New folder").focus();
   await section.fire("keydown", keydown("ArrowDown"));
   assert.equal(document.activeElement, button("api", dialog));
   await section.fire("keydown", keydown("ArrowDown"));
@@ -1501,6 +1533,43 @@ test("toolset_editor_saves_background_settings", async () => {
   assert.equal(Object.hasOwn(puts[1][1], "background"), false);
 });
 
+test("a toolset lists the MCP servers of children, and keeps a reference whose child is away", async () => {
+  const children = [
+    { name: "win", connected: true, mcp: [{ name: "ue", description: "Unreal" }, { name: "docs" }] },
+    { name: "wsl", connected: false, mcp: ["docs"] },
+    { name: "old", revoked: true, mcp: ["gone"] },
+  ];
+  const puts = [];
+  api.putToolset = async (...args) => puts.push(args);
+  const config = { mcps: { docs: { type: "http", url: "https://example.com" } }, toolsets: { dev: { mcps: ["docs", "child:gone"] } } };
+  await mount(renderToolsets, config, ["dev"], { children });
+  assert.match(panel().textContent, /child:goneNot on any child now\. Only for places on a child\./);
+  await button("+ Add MCP server").fire("click");
+  const menu = document.body.all("div").find((node) => node.className?.includes("search-menu--picker"));
+  assert.match(menu.textContent, /On this Host.*docs.*On a child.*child:docsOn win, wsl \(offline\)\. Only for places on a child\..*child:ueUnreal · On win\./);
+  assert.doesNotMatch(menu.textContent, /child:gone/);
+  await menu.all("button").find((node) => node.textContent.startsWith("child:ue")).fire("click");
+  await submit();
+  assert.deepEqual(puts[0][1].mcps, ["docs", "child:gone", "child:ue"]);
+
+  // A flat alias offers the same ones.
+  await mountAlias({ ...config, aliases: { plain: { connection: "claude", model: "m", mcps: ["child:ue"] } } }, ["plain"], { children });
+  assert.match(panel().textContent, /child:ueUnreal · On win\. Only for places on a child\./);
+});
+
+test("a toolset without a child time limit shows and keeps the one in Settings", async () => {
+  const puts = [];
+  api.putToolset = async (...args) => puts.push(args);
+  await mount(renderToolsets, {
+    settings: { turn_timeout_seconds: 86400 }, toolsets: { dev: { background: { auto_wake: 15 } } },
+  }, ["dev"]);
+  assert.equal(control("Child timeout (minutes)").value, "");
+  assert.equal(control("Child timeout (minutes)").getAttribute("placeholder"), "1440");
+  await type(control("Auto-wake turns"), "5");
+  await submit();
+  assert.deepEqual(puts[0][1].background, { auto_wake: 5 }, "a blank limit must not be sent as 60");
+});
+
 test("toolset_editor_blank_auto_wake_is_left_out_so_the_limits_default_applies", async () => {
   const puts = [];
   api.putToolset = async (...args) => puts.push(args);
@@ -1838,13 +1907,22 @@ test("alias uses says the auto-resume count is the default in Settings when the 
   assert.match(inherited.textContent, /Auto-resume up to 45 times \(default from Settings\)/);
   const own = aliasUses({ toolset: { name: "dev", background: { auto_wake: 12 } }, config });
   assert.match(own.textContent, /Auto-resume up to 12 times/);
-  assert.doesNotMatch(own.textContent, /default from Settings/);
+  assert.doesNotMatch(own.textContent, /times \(default from Settings/);
   const off = aliasUses({ toolset: { name: "dev", background: { auto_wake: 0 } }, config });
   assert.match(off.textContent, /Auto-resume off/);
   const unset = aliasUses({ toolset: { name: "dev" }, config: {} });
   assert.match(unset.textContent, /Auto-resume up to 30 times \(default from Settings\)/);
   const globalOff = aliasUses({ toolset: { name: "dev" }, config: { settings: { auto_wake_default: 0 } } });
   assert.match(globalOff.textContent, /Auto-resume off \(default from Settings\)/);
+});
+
+test("alias uses names the child time limit in effect", () => {
+  const config = { settings: { turn_timeout_seconds: 7200 } };
+  const own = aliasUses({ toolset: { name: "dev", background: { timeout_minutes: 90 } }, config });
+  assert.match(own.textContent, /Children stop after 90 min(?! \(default)/);
+  const inherited = aliasUses({ toolset: { name: "dev", background: { auto_wake: 5 } }, config });
+  assert.match(inherited.textContent, /Children stop after 120 min \(default from Settings\)/);
+  assert.match(aliasUses({ toolset: { name: "dev" }, config: {} }).textContent, /Children stop after 60 min \(default/);
 });
 
 test("alias editor shows the saved notice and the description placeholder", async () => {

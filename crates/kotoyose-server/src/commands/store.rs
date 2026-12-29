@@ -11,6 +11,7 @@
 //! 起動時の掃除は、ロックを取れた (= 持ち主がもういない) `host_<hex>` の中の `cmd_<hex>` だけを消す。同じ HOME で
 //! 別の Host が動いていれば、その `.lock` は取れないので触らない。名前が決まった形に合い、`symlink_metadata` で
 //! 本物のフォルダと分かるものだけが対象なので、`KOTOYOSE_COMMANDS_DIR` を誤ってもほかのデータは消えない。
+use kotoyose_runtime::secure_files::is_link;
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -42,23 +43,20 @@ pub(super) fn new_command_id() -> String {
 pub(super) struct Store {
     root: PathBuf,
     base: PathBuf,
-    /// 閉じるとロックが外れる。子プロセスへ渡らない (std は close-on-exec で開く)。
-    _lock: File,
+    /// 閉じるとロックが外れる。子プロセスへ渡らない (std は継承しない形で開く)。落ちるまでは必ずある。
+    lock: Option<File>,
 }
 
-#[cfg(unix)]
 impl Store {
     /// 親を確かめて、この Host の置き場を作る。使えない親は、理由を添えて断る。
     pub(super) fn open(base: &Path) -> Result<Self, String> {
-        use std::os::unix::fs::DirBuilderExt;
         check_base(base)?;
         let name = format!(
             "{HOST_PREFIX}{}",
             &uuid::Uuid::new_v4().simple().to_string()[..16]
         );
         let root = base.join(name);
-        std::fs::DirBuilder::new()
-            .mode(0o700)
+        private_dir()
             .create(&root)
             .map_err(|error| format!("cannot create the output folder: {error}"))?;
         let lock = open_lock(&root.join(LOCK_FILE), true)
@@ -68,7 +66,7 @@ impl Store {
         Ok(Self {
             root,
             base: base.to_owned(),
-            _lock: lock,
+            lock: Some(lock),
         })
     }
 
@@ -94,7 +92,6 @@ impl Store {
     }
 }
 
-#[cfg(unix)]
 impl Store {
     /// 表に残った行の持ち主 (`host_<hex>`) が、もういないと言い切れるか。言い切れるときだけ true を返す。
     /// - 自分の置き場、決まった名前でないもの、本物のフォルダでないもの、ロックファイルが無いもの: false (触らない)。
@@ -108,7 +105,7 @@ impl Store {
         let root = self.base.join(name);
         match std::fs::symlink_metadata(&root) {
             Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
-            Ok(meta) if !meta.file_type().is_dir() => return false,
+            Ok(meta) if !meta.file_type().is_dir() || is_link(&meta) => return false,
             Ok(_) => {}
         }
         let lock_path = root.join(LOCK_FILE);
@@ -121,59 +118,77 @@ impl Store {
 
 /// `symlink_metadata` で、symlink ではない本物のフォルダと分かるか。
 fn is_real_dir(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir() && !is_link(&meta))
 }
 
-/// 親が、置き場として使えるか。無ければ 0700 で作る。
-#[cfg(unix)]
+/// 自分だけが使えるフォルダを作るための設定。Windows では、親 (`%LOCALAPPDATA%` の下) のアクセス権を引き継ぐ。
+pub(super) fn private_dir() -> std::fs::DirBuilder {
+    #[cfg_attr(not(unix), expect(unused_mut))]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+}
+
+/// 親が、置き場として使えるか。無ければ、自分だけが使える形で作る。
 fn check_base(base: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let meta = match std::fs::symlink_metadata(base) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::DirBuilder::new()
+            private_dir()
                 .recursive(true)
-                .mode(0o700)
                 .create(base)
                 .map_err(|error| format!("cannot create it: {error}"))?;
             std::fs::symlink_metadata(base).map_err(|error| error.to_string())?
         }
         Err(error) => return Err(error.to_string()),
     };
-    if meta.file_type().is_symlink() {
+    // Windows の junction も、ここで断る。
+    if is_link(&meta) {
         return Err("it is a symbolic link".into());
     }
     if !meta.file_type().is_dir() {
         return Err("it is not a folder".into());
     }
-    // SAFETY: `geteuid` は引数も失敗も無い。
-    if meta.uid() != unsafe { libc::geteuid() } {
-        return Err("it is owned by another user".into());
-    }
-    if meta.mode() & 0o777 != 0o700 {
-        return Err(format!(
-            "its permissions are {:04o}, not 0700",
-            meta.mode() & 0o777
-        ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: `geteuid` は引数も失敗も無い。
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err("it is owned by another user".into());
+        }
+        if meta.mode() & 0o777 != 0o700 {
+            return Err(format!(
+                "its permissions are {:04o}, not 0700",
+                meta.mode() & 0o777
+            ));
+        }
     }
     Ok(())
 }
 
 /// ロックファイルを開く (symlink は辿らない)。`create` なら無ければ作る (0600)。
-#[cfg(unix)]
 fn open_lock(path: &Path, create: bool) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(create)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(create);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
 }
 
 /// 持ち主のいない `host_<hex>` なら、中の `cmd_<hex>` を消して、置き場ごとなくす。消した `cmd_<hex>` の数を返す。
-#[cfg(unix)]
 fn sweep_if_dead(root: &Path) -> usize {
     let lock_path = root.join(LOCK_FILE);
     // ロックファイルが無い置き場は、作りかけかもしれないので触らない。
@@ -206,25 +221,13 @@ fn sweep_if_dead(root: &Path) -> usize {
             .all(|entry| entry.file_name() == std::ffi::OsStr::new(LOCK_FILE))
     });
     if only_lock {
+        // Windows では、開いたままのファイルがあるフォルダを消せない。
+        #[cfg(windows)]
+        drop(lock);
         let _ = std::fs::remove_file(&lock_path);
         let _ = std::fs::remove_dir(root);
     }
     removed
-}
-
-#[cfg(not(unix))]
-impl Store {
-    pub(super) fn open(_: &Path) -> Result<Self, String> {
-        Err("background commands need a Unix host".into())
-    }
-
-    pub(super) fn sweep_dead_hosts(&self) -> usize {
-        0
-    }
-
-    pub(super) fn host_is_gone(&self, _: &str) -> bool {
-        false
-    }
 }
 
 impl Store {
@@ -235,6 +238,9 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
+        // Windows では、開いたままのファイルがあるフォルダを消せない。先にロックを外しても、別の Host の掃除が
+        // 同じものを消すだけで、害はない。
+        drop(self.lock.take());
         // この Host の置き場。コマンドの状態は Host とともに消えるので、出力も残さない。
         let _ = std::fs::remove_dir_all(&self.root);
     }

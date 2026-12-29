@@ -17,6 +17,9 @@ use kotoyose_protocol::command::{
     self, ERROR, EXIT, Exit, ExitStatus, MAX_COMMAND_BYTES, OUTPUT, OUTPUT_CHUNK_BYTES,
     OUTPUT_TAIL_KEEP_BYTES, Output, STATUS, StartRequest, State, Status,
 };
+use kotoyose_runtime::paths::simplified;
+#[cfg(windows)]
+use kotoyose_runtime::powershell;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -56,12 +59,6 @@ impl Drop for Running {
 const GATE_TICK: Duration = Duration::from_millis(500);
 /// Host から渡された出力の上限の天井。
 const MAX_OUTPUT_LIMIT: u64 = 64 * 1024 * 1024;
-/// Windows の `-EncodedCommand` に載せる base64 の長さの上限。コマンドライン全体の上限 (32767 文字) に、
-/// 固定の引数 (約 110 文字) を足しても収まる値。UTF-16 にして base64 にした長さで測る (絵文字など
-/// UTF-16 で 2 単位になる文字は、同じ文字数でも長くなる)。
-#[cfg(any(windows, test))]
-const POWERSHELL_MAX_ENCODED: usize = 30_000;
-
 /// `command_start` を処理する。起動できなければ `command_error` を 1 つ返して終わる。
 /// 起動できたら `command_status` を返し、終わりまで `command_output` を流して `command_exit` で閉じる。
 pub(super) async fn run(
@@ -238,9 +235,9 @@ async fn prepare(policy: &Policy, request: &StartRequest) -> Result<PathBuf> {
     );
     #[cfg(windows)]
     ensure!(
-        powershell_fits(&request.command),
+        powershell::fits(&request.command),
         "This command is too long for a Windows Child (at most about {} characters, fewer with emoji); put a longer one in a script file",
-        POWERSHELL_MAX_ENCODED / 4 * 3 / 2 - 200
+        powershell::ABOUT_MAX_CHARS
     );
     ensure!(
         request.root.chars().all(|c| c != '\0')
@@ -284,84 +281,6 @@ pub(super) fn resolve_workdir(
         anyhow::anyhow!("cwd must be an existing folder inside the conversation's working folder")
     })?;
     Ok(simplified(actual))
-}
-
-/// Windows の `\\?\C:\...` は、`cmd.exe` などが cwd にできない。ドライブ文字の形のときだけ接頭辞を外す。
-#[cfg(any(windows, test))]
-pub(super) fn simplified_windows(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\") {
-        let bytes = rest.as_bytes();
-        if bytes.len() >= 3
-            && bytes[0].is_ascii_alphabetic()
-            && bytes[1] == b':'
-            && bytes[2] == b'\\'
-        {
-            return PathBuf::from(rest);
-        }
-        // `\\?\UNC\server\share\...` は `\\server\share\...` の形にする (起動に使えるのはこの形)。
-        if let Some(unc) = rest.strip_prefix(r"UNC\") {
-            return PathBuf::from(format!(r"\\{unc}"));
-        }
-    }
-    path.to_owned()
-}
-
-#[cfg(windows)]
-fn simplified(path: PathBuf) -> PathBuf {
-    simplified_windows(&path)
-}
-
-#[cfg(not(windows))]
-fn simplified(path: PathBuf) -> PathBuf {
-    path
-}
-
-/// PowerShell に渡す、命令を包んだ全体 (UTF-8 の出力にして、終了コードを呼び出し元へ伝える枠で包む)。
-///
-/// - 命令は新しい行から始め、末尾にも空行を置く (末尾のコメントや、行継続のバッククォートで終わる命令が、
-///   終了コードの枠を巻き込まないように)。
-/// - 終了コードは `$?` を先に見る。ネイティブコマンドが失敗して終わったときだけ、その終了コードを使い、
-///   それ以外の失敗は 1。前に動かしたコマンドの古い `$LASTEXITCODE` を、成功した命令の終わりに使わない。
-/// - 出力の文字コードは UTF-8。`[Console]::OutputEncoding` は、このコンソールの出力コードページ (`chcp 65001` 相当) も
-///   変えるので、それに従うネイティブコマンドは UTF-8 で出す。従わないもの (OEM のコードページで出すもの) は、
-///   文字化けしうる。
-#[cfg(any(windows, test))]
-fn powershell_script(script: &str) -> String {
-    format!(
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; $ProgressPreference = 'SilentlyContinue'; $global:LASTEXITCODE = $null\n{script}\n\n$kotoyose_ok = $?; $kotoyose_code = $LASTEXITCODE\nif ($kotoyose_ok) {{ exit 0 }} elseif ($kotoyose_code) {{ exit $kotoyose_code }} else {{ exit 1 }}"
-    )
-}
-
-/// `-EncodedCommand` の値 (UTF-16LE の base64)。引用符や改行を含んでも、コマンドラインの解釈に左右されない。
-#[cfg(any(windows, test))]
-fn powershell_encoded(script: &str) -> String {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    let utf16: Vec<u8> = powershell_script(script)
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    STANDARD.encode(utf16)
-}
-
-/// コマンドラインに収まる長さか。
-#[cfg(any(windows, test))]
-pub(super) fn powershell_fits(script: &str) -> bool {
-    powershell_encoded(script).len() <= POWERSHELL_MAX_ENCODED
-}
-
-/// Windows の PowerShell に渡す引数。
-#[cfg(any(windows, test))]
-pub(super) fn powershell_arguments(script: &str) -> Vec<String> {
-    vec![
-        "-NoLogo".into(),
-        "-NonInteractive".into(),
-        "-NoProfile".into(),
-        "-ExecutionPolicy".into(),
-        "Bypass".into(),
-        "-EncodedCommand".into(),
-        powershell_encoded(script),
-    ]
 }
 
 /// 出力の送る量を絞る。最初は `limit` (最大 `INITIAL_BURST_BYTES`) バイトまで一度に送れ、使い切ったあとは

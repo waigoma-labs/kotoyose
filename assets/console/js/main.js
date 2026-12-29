@@ -5,13 +5,17 @@
 import { api } from "./core/api.js";
 import { hasDesktopIpc } from "./core/desktop-bridge.js";
 import { el } from "./core/dom.js";
+import { t } from "./core/i18n.js";
 import { lastChatHash, rememberChat, startupChatHash } from "./core/last-chat.js";
 import { lazyPage, prefetchPages } from "./core/lazy-page.js";
 import { push } from "./core/push.js";
 import { createRouter } from "./core/router.js";
+import { NARROW, matches } from "./core/screen.js";
 import { forgetProgram, listenForNewProgram, listenForNotificationClicks, registerServiceWorker } from "./core/service-worker.js";
+import { isTouchInput } from "./core/touch.js";
 import { hasUnsavedWork, watchEdits } from "./core/unsaved.js";
-import { refreshNavCounts, renderSidebar } from "./components/nav.js";
+import { forgetMenu } from "./components/left-menus.js";
+import { refreshNavCounts, setNavCount, renderSidebar } from "./components/nav.js";
 import {
   beginPeekRender,
   captureTriggerFocus,
@@ -24,6 +28,7 @@ import {
   wasPeekReused,
 } from "./components/peek.js";
 import { startConsoleUpdate } from "./components/console-update.js";
+import { mountSwipe } from "./components/swipe.js";
 import { startDesktopUpdates } from "./components/update-notice.js";
 import { startAttentionFeed } from "./pages/chat/attention-link.js";
 import { renderChat } from "./pages/chat/index.js";
@@ -92,12 +97,15 @@ async function refreshHost() {
   }
 }
 
+/** How many chats are at work, as the menu shows it: nothing for none. */
+let runningChats = "";
+
 /** Draw the sidebar and an empty #main. Without the configuration no page can render, so say why and stop. */
 function frame({ page, rest, data: { config, configError, session } }) {
-  const counts = { attention: undefined };
+  const counts = { attention: undefined, running: runningChats };
   if (page !== "settings") consoleHash = location.hash;
   const main = el("main", { class: "main", id: "main" });
-  sidebar?.closeAccountMenu();
+  sidebar?.dispose();
   sidebar = renderSidebar({
     current: page, config, counts, host, session, onSignOut: handleSignOut,
     settingsGroups: SETTINGS_GROUPS, section: settingsSection(rest[0]).key,
@@ -106,10 +114,12 @@ function frame({ page, rest, data: { config, configError, session } }) {
     chatHash: page === "chat" ? undefined : lastChatHash(),
   });
   document.getElementById("app").replaceChildren(sidebar, main);
+  sidebar.menu.resume();
   if (configError) {
     destroyPeek();
+    forgetMenu();
     main.append(el("p", { class: "error", role: "alert" },
-      `Could not load the configuration: ${configError.message}`));
+      t`Could not load the configuration: ${configError.message}`));
     return null;
   }
   return { main, context: { config, counts, refreshHost } };
@@ -132,7 +142,7 @@ const router = createRouter({
     machine: "settings/advanced",
     endpoint: "settings/apps",
     secrets: "settings/secrets",
-    limits: "settings/advanced",
+    limits: "settings/limits",
   },
   canonicalHash: ({ page, rest }) => (page === "settings" ? settingsHash(location.hash, rest) : undefined),
   load,
@@ -140,9 +150,14 @@ const router = createRouter({
   reuseFrame,
   hooks: {
     // Unsaved edits in the side peek: ask before a link, Back or a typed address leaves them.
-    beforeNavigate: () => (isPeekDirty() ? confirmDiscardChanges() : true),
+    beforeNavigate() {
+      const leave = !isPeekDirty() || confirmDiscardChanges();
+      if (!leave) forgetMenu();
+      return leave;
+    },
     navigate({ page, rest }) {
       if (page === "chat") rememberChat(location.hash);
+      else forgetMenu();
       const pageKey = page === "settings" ? `settings/${settingsSection(rest[0]).key}` : page;
       captureTriggerFocus();
       clearFocusUnlessChat(page);
@@ -176,6 +191,13 @@ document.addEventListener("keydown", (event) => {
 // Before the first page is drawn, so that everything typed from here on is noted.
 watchEdits();
 startDesktopUpdates();
+// The Chat page swipes its own drawers; there this one only closes the menu that its switch brought in.
+mountSwipe(document.getElementById("app"), {
+  enabled: () => isTouchInput() && matches(NARROW) && Boolean(sidebar) && (currentPageKey !== "chat" || sidebar.menu.isOpen()),
+  state: () => ({ leftOpen: sidebar.menu.isOpen(), rightOpen: false }),
+  actions: { "open-left": () => sidebar.menu.open(), "close-left": () => sidebar.menu.close() },
+  drag: (action) => (action.endsWith("-left") ? sidebar.menu.drag() : null),
+});
 const consoleUpdate = startConsoleUpdate({
   isHidden: () => notifications.isHidden(), onVisibilityChange: (handler) => notifications.onVisibilityChange(handler),
 });
@@ -191,6 +213,10 @@ startAttentionFeed({
     // The Host was restarted: what the menu says about it is from before.
     if (hostInstance && instance && instance !== hostInstance) void refreshHost();
     hostInstance = instance ?? hostInstance;
+  },
+  onRunning(count) {
+    runningChats = count || "";
+    setNavCount("chat", runningChats);
   },
 });
 registerServiceWorker();

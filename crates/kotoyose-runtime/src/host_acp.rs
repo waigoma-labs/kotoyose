@@ -1,4 +1,4 @@
-use crate::{RuntimeError, installer, isolation};
+use crate::{RuntimeError, cli_binary, installer, isolation};
 use kotoyose_domain::Surface;
 use kotoyose_protocol::{ProviderDeclaration, bundled_declarations};
 use std::{
@@ -40,7 +40,7 @@ fn with_host_acp<T>(
     let env = |key: &str| std::env::var_os(key);
     let data_dir = data_dir
         .map(Path::to_path_buf)
-        .or_else(|| env("HOME").map(|home| PathBuf::from(home).join(".local/share/kotoyose")));
+        .or_else(crate::home::state_dir);
     f(
         &HostAcp {
             data_dir,
@@ -151,7 +151,7 @@ impl HostAcp<'_> {
                 .filter_map(|template| self.expand_path(template))
                 .find_map(|path| executable(&path))
         }) {
-            return Some(vec![path.to_string_lossy().into_owned()]);
+            return Some(cli_binary::command(&path));
         }
         let data = self.data_dir.as_ref()?;
         for root in [
@@ -206,6 +206,13 @@ impl HostAcp<'_> {
                 std::env::split_paths(&paths).find_map(|dir| executable(&dir.join(name)))
             {
                 return Some(vec![path.to_string_lossy().into_owned()]);
+            }
+            // Windows は拡張子を補い、PATH に入っていない既定のインストール先も探す。
+            if cfg!(windows) {
+                let found = cli_binary::find(name.strip_suffix(".exe").unwrap_or(name));
+                if found.is_absolute() {
+                    return Some(cli_binary::command(&found));
+                }
             }
         }
         if declaration.is_none() && family(provider) == "grok" {

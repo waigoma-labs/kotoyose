@@ -52,3 +52,34 @@ test("the issued code comes with one line that installs the host's version and e
 test("a host without an installer offers only the enroll command", async (t) => {
   assert.deepEqual(await copied(t, { ...ISSUED, installer: null }), [`kotoyose-child-app enroll ${ISSUED.code} --name lab-1`]);
 });
+
+test("a Host that keeps its settings in a file opens for children with one button", async (t) => {
+  const { body } = installFakeDom();
+  const calls = [];
+  t.mock.method(api, "childEnrollmentDefaults", async () => ({ listening: false, can_enable: true, windows: true }));
+  t.mock.method(api, "enableChildListener", async () => { calls.push("enable"); });
+  t.mock.method(api, "hostRestart", async (now) => { calls.push(["restart", now]); throw new Error("busy"); });
+  const card = enrollmentCard();
+  body.append(card);
+  await flush();
+  assert.equal(card.querySelectorAll("input").length, 0, "nothing to fill in before children can connect");
+  assert.match(card.textContent, /choose Allow/);
+  const button = [...card.querySelectorAll("button")].find((node) => node.textContent === "Turn on and restart");
+  await button.fire("click");
+  await flush();
+  assert.deepEqual(calls, ["enable", ["restart", false]]);
+  assert.match(card.textContent, /busy/);
+  assert.equal(button.disabled, false);
+});
+
+test("an address of this machine is one press away", async (t) => {
+  const { body } = installFakeDom();
+  t.mock.method(api, "childEnrollmentDefaults", async () => ({
+    listening: true, default_address: "192.0.2.5:8443", addresses: [{ kind: "tailscale", address: "100.90.1.2:8443" }],
+  }));
+  const card = enrollmentCard();
+  body.append(card);
+  await flush();
+  await [...card.querySelectorAll("button")].find((node) => /Tailscale/.test(node.textContent)).fire("click");
+  assert.equal(card.querySelectorAll("input")[1].value, "100.90.1.2:8443");
+});

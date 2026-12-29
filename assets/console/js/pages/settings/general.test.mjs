@@ -13,6 +13,7 @@ async function mount(t, over = {}) {
   const { body } = installFakeDom();
   const calls = {
     storageSettings: async () => ({ managed: true, current: { kind: "sqlite", path: "/srv/k.db" }, size_bytes: 1 }),
+    password: async () => ({ available: false, set: true }),
     resumeSettings: async () => ({ value: true }), limitResumeSettings: async () => ({ value: false }),
     childAutoSettings: async () => ({ enabled: true }), ...over,
   };

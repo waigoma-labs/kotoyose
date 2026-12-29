@@ -12,6 +12,7 @@ use kotoyose_domain::{
     AuthConfig, ConfigV2, Connection, Driver, Isolation, Machine, Place, Placement,
 };
 use kotoyose_protocol::LoginState;
+use kotoyose_runtime::cli_binary;
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -84,7 +85,7 @@ pub(crate) fn connection_view(config: &ConfigV2, id: &str, conn: &Connection) ->
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+    kotoyose_runtime::home::user_home().unwrap_or_default()
 }
 pub(crate) fn expand(path: &str) -> PathBuf {
     path.strip_prefix("~/")
@@ -100,7 +101,7 @@ fn env_set(name: &str) -> bool {
 }
 
 fn managed_grok() -> Vec<PathBuf> {
-    let root = home().join(".local/share/kotoyose/tools/grok");
+    let root = kotoyose_runtime::home::state_path("tools/grok");
     let mut paths: Vec<_> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
@@ -112,13 +113,20 @@ fn managed_grok() -> Vec<PathBuf> {
     paths
 }
 pub(crate) fn binary(provider: &str) -> PathBuf {
-    match provider {
-        "claude" => "claude".into(),
-        "codex" => "codex".into(),
-        "cursor" => "agent".into(),
-        "antigravity" => "agy".into(),
-        "grok" => managed_grok().pop().unwrap_or_else(|| "grok".into()),
-        other => other.into(),
+    let name = match provider {
+        "cursor" => "agent",
+        "antigravity" => "agy",
+        "grok" => match managed_grok().pop() {
+            Some(path) => return path,
+            None => "grok",
+        },
+        other => other,
+    };
+    // Windows では、名前だけでは npm の `.cmd` などを起動できない。
+    if cfg!(windows) {
+        cli_binary::find(name)
+    } else {
+        name.into()
     }
 }
 async fn command(
@@ -128,8 +136,10 @@ async fn command(
     user_home: Option<&str>,
     timeout: Duration,
 ) -> Option<std::process::Output> {
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.args(args)
+    let argv = cli_binary::command(bin);
+    let mut cmd = tokio::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .args(args)
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null());
     if let Some((name, dir)) = config_env {
@@ -234,25 +244,7 @@ async fn file_subscription(conn: &Connection, bin: &std::path::Path) -> Value {
 }
 /// PATH または指定パスに実行可能なファイルがあるか検査する。実行はしない。
 pub(crate) fn binary_available(bin: &std::path::Path) -> bool {
-    let executable = |path: &std::path::Path| {
-        let Ok(meta) = path.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0
-        }
-        #[cfg(not(unix))]
-        {
-            meta.is_file()
-        }
-    };
-    if bin.components().count() > 1 {
-        return executable(bin);
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|path| executable(&path.join(bin))))
+    cli_binary::available(bin)
 }
 
 async fn subscription(conn: &Connection, bin: &std::path::Path) -> Value {
@@ -296,10 +288,11 @@ async fn subscription(conn: &Connection, bin: &std::path::Path) -> Value {
     if let Some(root) = user.filter(|_| matches!(p, "grok" | "antigravity" | "claude")) {
         env.insert("HOME".into(), root.to_string_lossy().into_owned());
     }
+    let mut argv = cli_binary::command(bin);
     let req = QuotaProbeRequest {
         provider: p.into(),
-        binary: bin.into(),
-        prefix_args: vec![],
+        binary: argv.remove(0).into(),
+        prefix_args: argv,
         env,
         auth_file: if p == "codex" {
             Some(
@@ -614,11 +607,6 @@ async fn row(
     result
 }
 
-/// 保存後の設定から行を作る。継承後の provider / data_policy を返すため、送られた値ではなく設定の接続を使う。
-async fn saved_view(state: &AppState, config: &ConfigV2, name: &str) -> Value {
-    view(state, config, name, &config.connections[name]).await
-}
-
 /// 新しいキャッシュがなければ probe の完了を待つ。
 async fn view(state: &AppState, config: &ConfigV2, id: &str, conn: &Connection) -> Value {
     let on = place(config, id, conn);
@@ -835,7 +823,7 @@ pub async fn probe(
     ))
 }
 
-fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
+pub(super) fn parse_connection(mut body: Value) -> Result<Connection, AppError> {
     if body
         .get("claude_env")
         .is_some_and(|v| !v.is_null() && !v.is_object())
@@ -913,6 +901,62 @@ fn add_first_place(config: &mut ConfigV2, on: &Placement) {
     }
 }
 
+/// `name` の接続を入れた設定。保存はしない。
+pub(super) fn with_connection(config: &ConfigV2, name: &str, conn: &Connection) -> ConfigV2 {
+    let mut next = config.clone();
+    next.connections.insert(name.to_owned(), conn.clone());
+    add_first_place(&mut next, &conn.on);
+    next
+}
+
+/// まだ保存していない接続の状態。残量は読まない。
+pub(super) async fn draft_state(
+    state: &AppState,
+    id: &str,
+    conn: &Connection,
+    on: &Placement,
+) -> Value {
+    if let AuthConfig::LocalLlm { base_url, .. } = &conn.auth {
+        return endpoint_state(base_url).await;
+    }
+    let mut conn = conn.clone();
+    conn.show_quota = false;
+    live_state(state, id, &conn, on).await
+}
+
+/// ローカルの LLM が応答するか。返事の内容は問わない。
+async fn endpoint_state(base_url: &str) -> Value {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let answered = match super::admin_provider_auth::safe_client() {
+        Ok(client) => client.get(url).send().await.is_ok(),
+        Err(_) => false,
+    };
+    if answered {
+        json!({"auth":"ok"})
+    } else {
+        json!({"auth":"unknown","last_error":"API endpoint unreachable"})
+    }
+}
+
+/// Admin + CSRF で、まだ保存していない接続が使えるかを確かめる。設定は変えない。
+pub async fn check_connection(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+    parts: Parts,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    require_admin_csrf(&parts)?;
+    let conn = parse_connection(body)?;
+    let config = state.config.read().await.clone();
+    with_connection(&config, &name, &conn).validate()?;
+    let on = place(&config, &name, &conn);
+    let result = draft_state(&state, &name, &conn, &on).await;
+    Ok(Json(
+        json!({"auth": result["auth"], "last_error": result["last_error"]}),
+    ))
+}
+
 /// v2 と Console フォームを受理し、検証・永続化後に表示用接続を返す。
 pub async fn put_connection(
     _admin: RequireAdmin,
@@ -937,9 +981,7 @@ pub async fn put_connection(
                 "connection already exists",
             ));
         }
-        let mut next = guard.clone();
-        next.connections.insert(name.clone(), conn.clone());
-        add_first_place(&mut next, &conn.on);
+        let mut next = with_connection(&guard, &name, &conn);
         // v2 の認証型にない subscription secret は、移行ツールと同じ参照領域で保持する。
         // 実行時認証の保証には使わず、プローブはファイル・環境変数で判定する。
         let metadata_key = "migration_v1_subscription_secrets";
@@ -972,9 +1014,14 @@ pub async fn put_connection(
         guard.clone()
     };
     state.auth_failures.write().await.remove(&name);
-    state.provider_cache.write().await.clear();
+    // 状態の確認は CLI を起動するので、保存の応答では待たない。ほかの接続は前の値を出したまま確かめ直す。
+    {
+        let mut cache = state.provider_cache.write().await;
+        cache.invalidate(&name);
+        cache.mark_stale();
+    }
     Ok(Json(
-        json!({"status":"ok","name":name,"connection":saved_view(&state,&config,&name).await}),
+        json!({"status":"ok","name":name,"connection":cached_view(&state,&config,&name,&config.connections[&name]).await}),
     ))
 }
 

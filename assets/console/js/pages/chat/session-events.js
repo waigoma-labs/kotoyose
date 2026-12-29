@@ -5,6 +5,7 @@
 // - Memoizes per-turn metric summaries for low-overhead insights updates
 
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { computeSessionMetrics, mergeUsage } from "./chat-metrics.js";
 import { TURN_STATUS, isInProgressInteraction, isLiveTurnStatus, isTurnOwnedByLiveRecord, normalizeSessionLiveStatus } from "./turn-status.js";
 import { turnStore } from "./turn-store.js";
@@ -134,7 +135,7 @@ export function createSessionEventsStore({
       })
       .catch((err) => {
         if (gen !== generation) return { status: TURN_EVENTS_STATE.IDLE, items: null, error: null };
-        const message = err?.message || "Could not load turn events";
+        const message = err?.message || t("Could not load turn events");
         const entry = { status: TURN_EVENTS_STATE.FAILED, items: null, error: message };
         cache.set(turnId, entry);
         return entry;
@@ -200,7 +201,7 @@ export function createSessionEventsStore({
       if (turn.id == null) continue;
       const entry = cache.get(turn.id);
       if (entry && entry.status === TURN_EVENTS_STATE.FAILED) {
-        return entry.error || "Could not load turn events";
+        return entry.error || t("Could not load turn events");
       }
     }
     return null;

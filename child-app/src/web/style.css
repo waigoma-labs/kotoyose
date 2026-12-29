@@ -70,6 +70,7 @@ fieldset:disabled > .card, fieldset:disabled > .form-actions { opacity: 0.6; }
 .input-row { align-items: end; }
 .input-row .field { flex: 1; }
 .mcp-entry { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.mcp-entry .input + .hint { margin-top: 6px; }
 .mcp-item { display: grid; gap: 8px; justify-items: start; }
 .mcp-layout {
   display: grid;
@@ -288,6 +289,7 @@ summary.card-head:focus-visible { outline-offset: -3px; }
 #applying-policy .notice-text { font-size: 12px; color: var(--text-3); }
 
 .child .sidebar { height: 100dvh; z-index: 2; }
+.child .nav-toggle { display: none; flex: none; }
 .child .sidebar-drawer > nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .child .sidebar-foot { border-top: 1px solid var(--hairline); padding-top: 8px; }
 .child .account-trigger { padding-block: 6px; }
@@ -306,7 +308,7 @@ summary.card-head:focus-visible { outline-offset: -3px; }
 .child .settings-head:has(#policy-actions:not([hidden])) {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 1;
   background: var(--page);
   margin-top: -12px;
   padding-block: 12px;
@@ -318,7 +320,23 @@ summary.card-head:focus-visible { outline-offset: -3px; }
 
 @media (max-width: 900px) {
   .child .sidebar { height: auto; }
-  .child .sidebar.is-menu-open .sidebar-drawer { overflow: visible; }
+  .child .nav-toggle { display: inline-flex; }
+  /* The menu folds out under the bar. */
+  .child .sidebar.is-menu-open .sidebar-drawer {
+    display: flex;
+    gap: 16px;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--hairline);
+    padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    max-height: calc(100dvh - 57px - env(safe-area-inset-top));
+    box-shadow: 0 16px 32px rgba(0, 0, 0, 0.45);
+  }
+  .child .sidebar-drawer > nav { overflow-y: visible; }
+  .child .sidebar-foot { margin-top: 8px; }
   .child .account-popup { position: static; }
   .child .settings-head:has(#policy-actions:not([hidden])) { top: 57px; }
 }

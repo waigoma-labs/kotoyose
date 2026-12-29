@@ -1,33 +1,35 @@
 // Settings: its pages in menu order and groups, where the links of earlier versions go now, and the page itself.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { lazyPage } from "../../core/lazy-page.js";
+import { NARROW, matches } from "../../core/screen.js";
+import { narrowPage } from "../../components/page.js";
 
 export const SETTINGS_GROUPS = [
-  { label: "Basics", items: [
-    { key: "general", label: "General", about: "Your data, and what happens after a restart", render: lazyPage(() => import("./general.js"), "renderGeneral") },
-    { key: "helpers", label: "AI helpers", about: "Small jobs an AI model does for you", render: lazyPage(() => import("./helpers.js"), "renderHelpers") },
+  { label: t("Basics"), items: [
+    { key: "general", label: t("General"), about: t("Your data, and what happens after a restart"), render: lazyPage(() => import("./general.js"), "renderGeneral") },
+    { key: "helpers", label: t("AI helpers"), about: t("Small jobs an AI model does for you"), render: lazyPage(() => import("./helpers.js"), "renderHelpers") },
+    { key: "limits", label: t("Limits"), about: t("Reply time, going on alone and skill size"), render: lazyPage(() => import("./limits.js"), "renderLimits") },
   ] },
-  { label: "Access", items: [
-    { key: "secrets", label: "Secrets", about: "API keys, tokens and passwords", render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
-    { key: "apps", label: "Connect other apps", about: "Use your models from other apps", render: lazyPage(() => import("../endpoint/index.js"), "renderEndpoint") },
+  { label: t("Access"), items: [
+    { key: "secrets", label: t("Secrets"), about: t("API keys, tokens and passwords"), render: lazyPage(() => import("../secrets/index.js"), "renderSecrets") },
+    { key: "apps", label: t("Connect other apps"), about: t("Use your models from other apps"), render: lazyPage(() => import("../endpoint/index.js"), "renderEndpoint") },
   ] },
-  { label: "System", items: [
-    { key: "updates", label: "Updates", about: "New versions and restarting", render: lazyPage(() => import("../updates/index.js"), "renderUpdates") },
-    { key: "advanced", label: "Advanced", about: "Limits, database and this computer", render: lazyPage(() => import("./advanced.js"), "renderAdvanced") },
+  { label: t("System"), items: [
+    { key: "updates", label: t("Updates"), about: t("New versions and restarting"), render: lazyPage(() => import("../updates/index.js"), "renderUpdates") },
+    { key: "advanced", label: t("Advanced"), about: t("Database and this computer"), render: lazyPage(() => import("./advanced.js"), "renderAdvanced") },
   ] },
 ];
 const SECTIONS = SETTINGS_GROUPS.flatMap((group) => group.items);
 /** The menu of a phone, at `#/settings`; a wider window has it in the sidebar. */
-const MENU = { key: "menu", label: "Settings", render: lazyPage(() => import("./menu.js"), "renderSettingsMenu") };
+const MENU = { key: "menu", label: t("Settings"), render: lazyPage(() => import("./menu.js"), "renderSettingsMenu") };
 
 /** Page keys before 2.7.3. */
-const MOVED = { automation: "helpers", endpoint: "apps", limits: "advanced", system: "advanced" };
-
-const isNarrow = () => Boolean(globalThis.matchMedia?.("(max-width: 900px)")?.matches);
+const MOVED = { automation: "helpers", endpoint: "apps", system: "advanced" };
 
 export function settingsSection(key) {
-  if (!key && isNarrow()) return MENU;
+  if (!key && matches(NARROW)) return MENU;
   return SECTIONS.find((section) => section.key === (MOVED[key] ?? key)) ?? SECTIONS[0];
 }
 
@@ -40,8 +42,8 @@ export function settingsHash(hash, rest) {
 
 export function renderSettings(main, { rest, ...context }) {
   const section = settingsSection(rest[0]);
-  const page = el("div", { class: "settings-page" });
-  if (section !== MENU) main.append(el("a", { class: "settings-back", href: "#/settings" }, "← Settings"));
+  const page = narrowPage("settings-page");
+  if (section !== MENU) main.append(el("a", { class: "settings-back", href: "#/settings" }, t("← Settings")));
   main.append(page);
   return section.render(page, { ...context, title: section.label, groups: SETTINGS_GROUPS, rest: rest.slice(1) });
 }

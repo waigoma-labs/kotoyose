@@ -6,9 +6,10 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use kotoyose_domain::{AuthConfig, Connection, Placement};
+use kotoyose_domain::{AuthConfig, ConfigV2, Connection, Placement};
+use kotoyose_runtime::cli_binary;
 use kotoyose_runtime::login::{
-    InteractiveLogin, LoginFlowKind, LoginSpec, extract_allowed_url, extract_claude_setup_token,
+    LoginFlowKind, LoginProcess, LoginSpec, extract_allowed_url, extract_claude_setup_token,
     extract_user_code, login_spec, sanitize_login_error, validate_login_code,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ use std::{
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 const RETENTION: Duration = Duration::from_secs(600);
+/// 利用者の操作が済み、CLI の結果を待っている間の状態。
+const SIGNING_IN: &str = "signing_in";
 
 #[derive(Clone, Serialize)]
 pub(crate) struct Snapshot {
@@ -37,7 +40,7 @@ impl Snapshot {
     fn active(&self) -> bool {
         matches!(
             self.status.as_str(),
-            "starting" | "awaiting_user" | "awaiting_code"
+            "starting" | "awaiting_user" | "awaiting_code" | SIGNING_IN
         )
     }
 }
@@ -53,18 +56,57 @@ pub(crate) struct LoginSession {
 }
 pub(crate) type LoginSessions = Mutex<HashMap<String, Arc<LoginSession>>>;
 
+/// `connection` は、まだ保存していない接続の本文。ログインできたときにだけ保存する。
+#[derive(Deserialize, Default)]
+struct StartBody {
+    #[serde(default)]
+    connection: Option<Value>,
+}
+
+/// 保存済みの接続か、ログインできたら保存する下書き (`true`) を返す。
+async fn login_target(
+    state: &AppState,
+    id: &str,
+    body: &[u8],
+) -> Result<(Connection, Placement, bool), AppError> {
+    let invalid = |detail: &str| AppError::new(StatusCode::UNPROCESSABLE_ENTITY, detail);
+    let body: StartBody = if body.is_empty() {
+        StartBody::default()
+    } else {
+        serde_json::from_slice(body).map_err(|_| invalid("invalid login request"))?
+    };
+    let config = state.config.read().await;
+    let saved = config.connections.get(id).cloned();
+    let (conn, draft) = match (saved, body.connection) {
+        (Some(_), Some(_)) => {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "connection already exists",
+            ));
+        }
+        (Some(conn), None) => (conn, false),
+        (None, Some(body)) => {
+            let conn = admin_providers::parse_connection(body)?;
+            // 保存できない内容なら、ログインを始める前に断る。
+            admin_providers::with_connection(&config, id, &conn).validate()?;
+            (conn, true)
+        }
+        (None, None) => return Err(not_found()),
+    };
+    let place = admin_providers::place(&config, id, &conn);
+    Ok((conn, place, draft))
+}
+
 /// Admin + CSRF で接続ごとに 1 件の対話ログインを開始する。秘密値は応答に含めない。
 pub async fn start(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
     parts: Parts,
+    body: axum::body::Bytes,
 ) -> Result<Response, AppError> {
     require_admin_csrf(&parts)?;
-    let config = state.config.read().await;
-    let conn = config.connections.get(&id).cloned().ok_or_else(not_found)?;
-    let place = admin_providers::place(&config, &id, &conn);
-    drop(config);
+    let (conn, place, draft) = login_target(&state, &id, &body).await?;
     if !matches!(conn.auth, AuthConfig::Subscription { .. }) || place == Placement::Isolated {
         return Err(AppError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -129,8 +171,15 @@ pub async fn start(
     let weak = Arc::downgrade(&state);
     let worker_session = session.clone();
     tokio::spawn(async move {
-        let result = tokio::time::timeout(
-            Duration::from_secs(spec.timeout_secs.min(600)),
+        let result = tokio::time::timeout(Duration::from_secs(spec.timeout_secs.min(600)), async {
+            let mut rx = rx;
+            // 下書きは、この PC の CLI がログイン済みならそのまま使える。
+            if draft && already_signed_in(&state, &worker_session, &conn, &place, &mut rx).await {
+                return Ok(None);
+            }
+            if !worker_session.snapshot.borrow().active() {
+                return Ok(None);
+            }
             run(
                 &state,
                 &worker_session,
@@ -139,11 +188,14 @@ pub async fn start(
                 &spec,
                 setup_token,
                 rx,
-            ),
-        )
+            )
+            .await
+        })
         .await;
         match result {
-            Ok(Ok(())) => {}
+            Ok(Ok(token)) => {
+                finish(&state, &worker_session, draft.then_some(&conn), token).await;
+            }
             Ok(Err(reason)) => fail(&worker_session, &reason),
             Err(_) => fail(&worker_session, "Login timed out"),
         }
@@ -171,6 +223,80 @@ pub async fn start(
     .await;
     Ok(Json(json!(session.snapshot.borrow().clone())).into_response())
 }
+/// 下書きの接続が、すでにログイン済みか。確認中の取り消しも受け付ける。
+async fn already_signed_in(
+    state: &AppState,
+    session: &LoginSession,
+    conn: &Connection,
+    place: &Placement,
+    input: &mut mpsc::Receiver<Input>,
+) -> bool {
+    let id = session.snapshot.borrow().connection_id.clone();
+    let check = admin_providers::draft_state(state, &id, conn, place);
+    tokio::pin!(check);
+    loop {
+        tokio::select! {
+            result = &mut check => {
+                return matches!(result["auth"].as_str(), Some("ok" | "expiring"));
+            }
+            command = input.recv() => match command {
+                Some(Input::Cancel(reply)) => {
+                    session.snapshot.send_modify(|s| s.status = "cancelled".into());
+                    let _ = reply.send(());
+                    return false;
+                }
+                Some(Input::Code(_, reply)) => { let _ = reply.send(false); }
+                None => return false,
+            }
+        }
+    }
+}
+
+/// ログインの完了。下書きの接続と、CLI が出したトークンは、ここで初めて保存する。
+async fn finish(
+    state: &AppState,
+    session: &LoginSession,
+    draft: Option<&Connection>,
+    token: Option<String>,
+) {
+    if !session.snapshot.borrow().active() {
+        return;
+    }
+    let id = session.snapshot.borrow().connection_id.clone();
+    if (draft.is_some() || token.is_some())
+        && let Err(reason) = save(state, &id, draft, token.as_deref()).await
+    {
+        return fail(session, reason);
+    }
+    session
+        .snapshot
+        .send_modify(|s| s.status = "succeeded".into());
+}
+
+/// 名前の重なりの確認から保存までを、設定のロックの中で行う。ログインの間に同じ名前の接続ができていたら、その
+/// 接続のトークンに触れずに断る。
+async fn save(
+    state: &AppState,
+    id: &str,
+    draft: Option<&Connection>,
+    token: Option<&str>,
+) -> Result<(), &'static str> {
+    let mut config = state.config.write().await;
+    let mut next = match draft {
+        Some(_) if config.connections.contains_key(id) => return Err("connection already exists"),
+        Some(conn) => admin_providers::with_connection(&config, id, conn),
+        None => config.clone(),
+    };
+    if let Some(token) = token {
+        store_token(state, &mut next, id, token).await?;
+    }
+    *config = state
+        .commit_config(next)
+        .await
+        .map_err(|_| "connection could not be saved")?;
+    Ok(())
+}
+
 fn not_found() -> AppError {
     AppError::new(
         StatusCode::NOT_FOUND,
@@ -308,6 +434,7 @@ fn environment(conn: &Connection) -> Vec<(String, String)> {
     }
     env
 }
+/// ログインを最後まで進める。CLI が出したトークン (setup-token) があれば返す。
 async fn run(
     state: &Arc<AppState>,
     session: &LoginSession,
@@ -316,7 +443,7 @@ async fn run(
     spec: &LoginSpec,
     setup_token: bool,
     mut input: mpsc::Receiver<Input>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     match place {
         Placement::Child(name) => {
             let mut relay = state
@@ -327,11 +454,11 @@ async fn run(
                 )
                 .await
                 .map_err(|_| "child unavailable or disconnected".to_owned())?;
-            run_child(session, spec, &mut relay, &mut input).await
+            run_child(session, spec, &mut relay, &mut input).await?;
+            Ok(None)
         }
         Placement::Local => {
             run_host(
-                state,
                 session,
                 spec,
                 HostLogin {
@@ -352,19 +479,19 @@ struct HostLogin {
     setup_token: bool,
 }
 async fn run_host(
-    state: &AppState,
     session: &LoginSession,
     spec: &LoginSpec,
     host: HostLogin,
     mut input: mpsc::Receiver<Input>,
-) -> Result<(), String> {
-    let mut runner = InteractiveLogin::spawn(&host.bin, spec, &host.env).map_err(|e| {
-        format!(
-            "cannot start {}: {}",
-            host.bin.file_name().unwrap_or_default().to_string_lossy(),
-            e.kind()
-        )
-    })?;
+) -> Result<Option<String>, String> {
+    let mut runner = LoginProcess::spawn(&cli_binary::command(&host.bin), spec, &host.env)
+        .map_err(|e| {
+            format!(
+                "cannot start {}: {}",
+                host.bin.file_name().unwrap_or_default().to_string_lossy(),
+                e.kind()
+            )
+        })?;
     let mut text = String::new();
     let mut eof = false;
     let mut last_output = Instant::now();
@@ -373,8 +500,8 @@ async fn run_host(
         tokio::select! {
             command=input.recv()=>if let Some(command)=command {
                 match command {
-                    Input::Code(code,reply)=>{if session.snapshot.borrow().status != "awaiting_code" {let _=reply.send(false);continue;}let delivered=runner.submit_code(&code).await.is_ok();if delivered {session.snapshot.send_modify(|s|s.status="awaiting_user".into());}let _=reply.send(delivered);if !delivered {return Err("CLI code delivery failed".into());}},
-                    Input::Cancel(reply)=>{let _=runner.cancel().await;session.snapshot.send_modify(|s|s.status="cancelled".into());let _=reply.send(());return Ok(());}
+                    Input::Code(code,reply)=>{if session.snapshot.borrow().status != "awaiting_code" {let _=reply.send(false);continue;}let delivered=runner.submit_code(&code).await.is_ok();if delivered {session.snapshot.send_modify(|s|s.status=SIGNING_IN.into());}let _=reply.send(delivered);if !delivered {return Err("CLI code delivery failed".into());}},
+                    Input::Cancel(reply)=>{let _=runner.cancel().await;session.snapshot.send_modify(|s|s.status="cancelled".into());let _=reply.send(());return Ok(None);}
                 }
             },
             chunk=runner.next_output(),if !eof=>match chunk {
@@ -393,6 +520,11 @@ async fn run_host(
             return Err("login URL not shown within 20 seconds".into());
         }
         if eof {
+            session.snapshot.send_modify(|s| {
+                if s.url.is_some() {
+                    s.status = SIGNING_IN.into();
+                }
+            });
             let status = loop {
                 tokio::select! {
                     status = runner.wait() => break status.map_err(|_| "cannot wait for CLI exit".to_owned())?,
@@ -401,7 +533,7 @@ async fn run_host(
                             let _ = runner.cancel().await;
                             session.snapshot.send_modify(|s| s.status = "cancelled".into());
                             let _ = reply.send(());
-                            return Ok(());
+                            return Ok(None);
                         }
                         Some(Input::Code(_, reply)) => { let _ = reply.send(false); }
                         None => return Err("login input closed".into()),
@@ -425,26 +557,20 @@ async fn run_host(
             if host.setup_token {
                 let token =
                     extract_claude_setup_token(&text).ok_or("setup-token extraction failed")?;
-                let connection_id = session.snapshot.borrow().connection_id.clone();
-                store_token(state, &connection_id, &token).await?;
-            } else {
-                let verification = verify(&host.bin, spec, &host.env);
-                tokio::pin!(verification);
-                loop {
-                    tokio::select! {
-                        success = &mut verification => {success?;break;},
-                        command = input.recv() => match command {
-                            Some(Input::Cancel(reply)) => { session.snapshot.send_modify(|s|s.status="cancelled".into());let _=reply.send(());return Ok(()); },
-                            Some(Input::Code(_,reply)) => {let _=reply.send(false);},
-                            None => return Err("login input closed".into()),
-                        }
+                return Ok(Some(token));
+            }
+            let verification = verify(&host.bin, spec, &host.env);
+            tokio::pin!(verification);
+            loop {
+                tokio::select! {
+                    success = &mut verification => return success.map(|()| None),
+                    command = input.recv() => match command {
+                        Some(Input::Cancel(reply)) => { session.snapshot.send_modify(|s|s.status="cancelled".into());let _=reply.send(());return Ok(None); },
+                        Some(Input::Code(_,reply)) => {let _=reply.send(false);},
+                        None => return Err("login input closed".into()),
                     }
                 }
             }
-            session
-                .snapshot
-                .send_modify(|s| s.status = "succeeded".into());
-            return Ok(());
         }
     }
 }
@@ -462,7 +588,7 @@ async fn run_child(
         tokio::select! {
             command=input.recv()=>if let Some(command)=command {
                 match command {
-                    Input::Code(code,reply)=>{if session.snapshot.borrow().status != "awaiting_code" {let _=reply.send(false);continue;}let ok=relay.submit_code(&code).await.is_ok();if ok {session.snapshot.send_modify(|s|s.status="awaiting_user".into());}let _=reply.send(ok);if !ok{return Err("child unavailable or disconnected".into());}},
+                    Input::Code(code,reply)=>{if session.snapshot.borrow().status != "awaiting_code" {let _=reply.send(false);continue;}let ok=relay.submit_code(&code).await.is_ok();if ok {session.snapshot.send_modify(|s|s.status=SIGNING_IN.into());}let _=reply.send(ok);if !ok{return Err("child unavailable or disconnected".into());}},
                     Input::Cancel(reply)=>{let _=relay.cancel().await;session.snapshot.send_modify(|s|s.status="cancelled".into());let _=reply.send(());return Ok(());}
                 }
             },
@@ -475,7 +601,7 @@ async fn run_child(
                         output(session,spec,&format!("{url}\n{code}"));
                         if session.snapshot.borrow().url.is_none(){return Err("child login URL invalid".into());}
                     },
-                    "login_exit"=>{if frame.payload["success"]!=true{return Err(format!("child login exited with code {}", frame.payload["returncode"].as_i64().map_or_else(|| "unknown".into(), |code| code.to_string())));}session.snapshot.send_modify(|s|s.status="succeeded".into());return Ok(());},
+                    "login_exit"=>{if frame.payload["success"]!=true{return Err(format!("child login exited with code {}", frame.payload["returncode"].as_i64().map_or_else(|| "unknown".into(), |code| code.to_string())));}return Ok(());},
                     "login_error"=>return Err(child_login_error(&frame.payload)),
                     _=>{}
                 }
@@ -503,7 +629,7 @@ async fn verify(
         status_command: &[],
         timeout_secs: 20,
     };
-    let Ok(mut runner) = InteractiveLogin::spawn(bin, &status_spec, env) else {
+    let Ok(mut runner) = LoginProcess::spawn(&cli_binary::command(bin), &status_spec, env) else {
         return Err("verification failed: status command did not report authenticated".into());
     };
     tokio::time::timeout(Duration::from_secs(20), async {
@@ -537,10 +663,14 @@ async fn verify(
     .await
     .unwrap_or_else(|_| Err("verification timed out".into()))
 }
-async fn store_token(state: &AppState, id: &str, token: &str) -> Result<(), String> {
-    let mut config = state.config.write().await;
-    let mut next = config.clone();
-    let reference = next
+/// トークンを Secrets に置き、接続からの参照を `config` に書く。
+async fn store_token(
+    state: &AppState,
+    config: &mut ConfigV2,
+    id: &str,
+    token: &str,
+) -> Result<(), &'static str> {
+    let reference = config
         .settings
         .get("migration_v1_subscription_secrets")
         .and_then(|m| m.get(id))
@@ -548,7 +678,7 @@ async fn store_token(state: &AppState, id: &str, token: &str) -> Result<(), Stri
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{id}-token"));
     if reference.starts_with("env:") {
-        return Err("setup-token storage failed".into());
+        return Err("setup-token storage failed");
     }
     let name = reference.strip_prefix("secret:").unwrap_or(&reference);
     let secrets = state.secrets.read().await;
@@ -557,21 +687,17 @@ async fn store_token(state: &AppState, id: &str, token: &str) -> Result<(), Stri
         .ok_or("setup-token storage unavailable")?
         .set_async(name, token, Some("subscription login"))
         .await
-        .map_err(|_| "setup-token storage failed".to_owned())?;
-    let map = next
+        .map_err(|_| "setup-token storage failed")?;
+    config
         .settings
         .entry("migration_v1_subscription_secrets".into())
-        .or_insert_with(|| serde_yaml_ng::Value::Mapping(Default::default()));
-    map.as_mapping_mut()
+        .or_insert_with(|| serde_yaml_ng::Value::Mapping(Default::default()))
+        .as_mapping_mut()
         .ok_or("setup-token storage unavailable")?
         .insert(
             serde_yaml_ng::Value::String(id.into()),
             serde_yaml_ng::Value::String(reference),
         );
-    *config = state
-        .commit_config(next)
-        .await
-        .map_err(|_| "setup-token storage failed".to_owned())?;
     Ok(())
 }
 
@@ -657,7 +783,6 @@ mod tests {
         ] {
             let (session, rx) = session();
             let reason = run_host(
-                &state,
                 &session,
                 &login_spec("claude", false).unwrap(),
                 HostLogin {
@@ -706,7 +831,6 @@ mod tests {
             done.await.unwrap();
         };
         let work = run_host(
-            &state,
             &session,
             &spec,
             HostLogin {
@@ -756,7 +880,6 @@ mod tests {
                 .unwrap();
         };
         let work = run_host(
-            &state,
             &session,
             &spec,
             HostLogin {
@@ -767,11 +890,15 @@ mod tests {
             rx,
         );
         let (result, ()) = tokio::join!(work, send_code);
-        result.unwrap();
+        let token = result.unwrap();
         assert!(done.await.unwrap());
         let snapshot = json!(session.snapshot.borrow().clone());
-        assert_eq!(snapshot["status"], "succeeded");
+        // 「ログイン済み」にするのは、保存まで済ませる `finish`。
+        assert_eq!(snapshot["status"], SIGNING_IN);
         assert!(!snapshot.to_string().contains("sk-ant-oat"));
+        assert!(state.config.read().await.settings.is_empty());
+        finish(&state, &session, None, token).await;
+        assert_eq!(session.snapshot.borrow().status, "succeeded");
         let reference =
             state.config.read().await.settings["migration_v1_subscription_secrets"]["claude-token"]
                 .as_str()
@@ -804,6 +931,41 @@ mod tests {
             );
         }
     }
+
+    #[tokio::test]
+    async fn a_draft_does_not_touch_the_token_of_a_connection_made_meanwhile() {
+        use kotoyose_storage::{SecretStore, StoragePool};
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(
+            Default::default(),
+            None,
+            StoragePool::memory(),
+            crate::auth::AdminAuthConfig::new("admin", None),
+            Some(SecretStore::new(dir.path().join("secrets.json"), [8; 32])),
+        );
+        let draft: Connection = serde_json::from_value(json!({
+            "driver": "claude",
+            "auth": {"kind": "subscription"},
+        }))
+        .unwrap();
+        for (token, status) in [("first", "succeeded"), ("second", "failed")] {
+            let (session, _rx) = session();
+            finish(&state, &session, Some(&draft), Some(token.into())).await;
+            assert_eq!(session.snapshot.borrow().status, status);
+            let secrets = state.secrets.read().await;
+            let saved = secrets.as_ref().unwrap().get_async("claude-token-token");
+            assert_eq!(saved.await.unwrap().as_deref(), Some("first"));
+        }
+        assert!(
+            state
+                .config
+                .read()
+                .await
+                .connections
+                .contains_key("claude-token")
+        );
+    }
+
     #[tokio::test]
     async fn verify_antigravity_requires_success_json() {
         let dir = tempfile::tempdir().unwrap();

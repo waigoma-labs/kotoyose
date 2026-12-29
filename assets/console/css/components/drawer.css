@@ -1,0 +1,80 @@
+/* The drawers of a narrow screen (the menu, the chat list, the Chat's side pane) and the controls that belong to them.
+   Each panel's own box, and the width at which it becomes a drawer, are with the panel. */
+
+.drawer-toggle, .drawer-backdrop { display: none; }
+.drawer-toggle {
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fx-2);
+  cursor: pointer;
+}
+.drawer-toggle:hover { background: var(--fx-hover); color: var(--fx-1); }
+.drawer-toggle:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+.drawer-toggle svg { width: 17px; height: 17px; }
+
+.drawer-backdrop:not([hidden]),
+.drawer-backdrop[data-drawer-motion] {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 49; /* above the sticky top bar (base.css, z-index 40) */
+  background: rgb(0 0 0 / 45%);
+  touch-action: none; /* the page behind stays where it is */
+}
+/* A closed drawer's backdrop, still fading or under a finger: it must not take the next tap. `!important` is what it
+   takes to beat `[hidden]` in base.css. */
+.drawer-backdrop[hidden][data-drawer-motion] { display: block !important; opacity: 0; pointer-events: none; }
+
+/* The panel slides and the backdrop fades; the durations are DRAWER_MS in drawer-motion.js. */
+[data-drawer-motion="drag"] { will-change: transform; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-drawer-motion="slide"] { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+  [data-drawer-motion="slide"]:is([data-drawer-open], .drawer-backdrop:not([hidden])) { transition-duration: 250ms; }
+}
+
+/* A sideways swipe moves the drawers (swipe.js): the browser must not also take it as Back or Forward. */
+@media (max-width: 900px) and (pointer: coarse) {
+  html:has(.drawer-backdrop), html:has(.drawer-backdrop) body { overscroll-behavior-x: none; }
+}
+
+/* The view switch: two icon radios in one quiet capsule, the current one lit. */
+.view-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fx-hover);
+}
+.view-radio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fx-3);
+  cursor: pointer;
+}
+.view-radio svg { width: 16px; height: 16px; }
+.view-radio:hover { color: var(--fx-2); }
+.view-radio[aria-checked="true"] { background-color: var(--fx-active); color: var(--fx-1); }
+.view-radio:focus-visible { outline: 1px solid var(--fx-ring); outline-offset: 0; }
+@media (max-width: 900px) {
+  /* 32px lit square inside a 44px hit area; the capsule is dropped so two radios do not look like a slab. */
+  .view-switch { gap: 0; padding: 0; background: transparent; }
+  .view-radio { width: 44px; height: 44px; border: 6px solid transparent; background-clip: padding-box; }
+}

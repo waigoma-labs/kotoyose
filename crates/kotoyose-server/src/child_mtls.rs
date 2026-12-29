@@ -90,10 +90,7 @@ impl ClientCertVerifier for OptionalClientCert {
 pub fn child_home() -> PathBuf {
     std::env::var_os("KOTOYOSE_CHILD_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/child")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("child"))
 }
 
 fn identity(home: &Path) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {

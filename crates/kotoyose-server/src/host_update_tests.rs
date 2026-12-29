@@ -306,6 +306,65 @@ mod apply {
         assert_eq!(fs::read(&update.executable).unwrap(), b"new");
     }
 
+    /// `ready` の、インストーラーで更新する形。インストーラーは `script` で代える。
+    fn ready_setup(
+        script: &str,
+    ) -> (
+        tempfile::TempDir,
+        Arc<HostUpdate>,
+        Arc<TurnRegistry>,
+        Arc<WorkGauge>,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, update, turns, work) = ready(true);
+        let update = Arc::into_inner(update).unwrap();
+        let update = Arc::new(update.with_method(Some(Method::Setup)));
+        let setup = update.staging().unwrap().join(Method::Setup.staged());
+        fs::write(&setup, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&setup, fs::Permissions::from_mode(0o755)).unwrap();
+        (temp, update, turns, work)
+    }
+
+    #[tokio::test]
+    async fn setup_runs_silently_and_then_the_supervisor_takes_over() {
+        let (temp, update, turns, work) =
+            ready_setup(r#"printf '%s' "$*" > "$(dirname "$0")/../arguments""#);
+        update.start_apply(turns, work.clone(), false).unwrap();
+        requested(&update).await;
+        assert_eq!(
+            fs::read_to_string(temp.path().join("arguments")).unwrap(),
+            "/S /UPDATE"
+        );
+        // 動いている実行ファイルには触らない。
+        assert_eq!(fs::read(&update.executable).unwrap(), b"old");
+        assert!(
+            !update
+                .staging()
+                .unwrap()
+                .join("kotoyose-setup.exe")
+                .exists()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_setup_keeps_this_version_running() {
+        let (_temp, update, turns, work) = ready_setup("exit 2");
+        update.start_apply(turns, work.clone(), false).unwrap();
+        phase(&update, "failed").await;
+        assert!(!*update.restart.borrow());
+        assert!(work.enter().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_host_without_a_way_to_update_says_so() {
+        let (_temp, update, turns, work) = ready(true);
+        let update = Arc::new(Arc::into_inner(update).unwrap().with_method(None));
+        assert_eq!(update.view(0).await["supported"], false);
+        assert!(update.start_apply(turns, work, false).is_err());
+        assert!(update.start_download().is_err());
+        assert!(update.try_check().await.is_err());
+    }
+
     async fn requested(update: &HostUpdate) {
         tokio::time::timeout(Duration::from_secs(5), update.restart_requested())
             .await

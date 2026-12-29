@@ -1,5 +1,7 @@
 // Secrets: pure data helpers (names, display strings, references that are not managed yet).
 
+import { t } from "../../core/i18n.js";
+
 export function suggestSecretName(raw) {
   return String(raw || "")
     .replace(/[^A-Za-z0-9_.-]+/g, "-")
@@ -9,7 +11,7 @@ export function suggestSecretName(raw) {
 }
 
 /** Offered before any tag exists, so the first secret can already say what it is. */
-const COMMON_TAGS = ["API key", "Token", "Password"];
+const COMMON_TAGS = [t("API key"), "Token", t("Password")];
 
 export function tagSuggestions(byName) {
   return [...new Set([...COMMON_TAGS, ...Object.values(byName || {}).flat()])];
@@ -64,7 +66,9 @@ export function formatMasked(entry) {
 }
 
 /** "Used by openai, MCP weather", from the references the Host reports (`connections.openai`, `mcps.weather`). */
+export const userNames = (usedBy) => usedBy
+  .map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, t("setting "))).join(", ");
+
 export function usedByText(usedBy) {
-  if (!usedBy.length) return "Not used";
-  return `Used by ${usedBy.map((name) => name.replace(/^connections\./, "").replace(/^mcps\./, "MCP ").replace(/^settings\./, "setting ")).join(", ")}`;
+  return usedBy.length ? t`Used by ${userNames(usedBy)}` : t("Not used");
 }

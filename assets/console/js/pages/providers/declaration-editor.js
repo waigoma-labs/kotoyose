@@ -1,5 +1,6 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { editorHeader, propertyRows } from "../../components/settings-parts.js";
 import { createDirtyTracker, openPeek } from "../../components/peek.js";
 import { installationLabel } from "./declaration-view.js";
@@ -15,9 +16,9 @@ export function openDeclarationPane(detailPane, options) {
 }
 
 export function declarationEditor({ row, templates = [], name, preview, back, onSave }) {
-  const title = row ? row.display_name || row.id : "New custom provider";
+  const title = row ? row.display_name || row.id : t("New custom provider");
   const message = el("p", { role: "status", "aria-live": "polite" });
-  const editor = el("textarea", { class: "input input-mono textarea textarea-tall", rows: 24, "aria-label": "Declaration JSON" });
+  const editor = el("textarea", { class: "input input-mono textarea textarea-tall", rows: 24, "aria-label": t("Declaration JSON") });
   const form = el("div", { class: "form" });
   const json = el("div", { class: "form" });
   const builder = el("div", { class: "decl-builder form" });
@@ -57,7 +58,7 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
   };
   const load = (document) => {
     const value = JSON.parse(document);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Declaration must be a JSON object.");
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(t("Declaration must be a JSON object."));
     base = value;
     editor.value = document;
     populate();
@@ -70,9 +71,9 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     const platformRows = [];
     const pin = data.install || {};
     const controls = {};
-    controls.platform = field(platformRows, "platform", "Platform", key,
+    controls.platform = field(platformRows, "platform", t("Platform"), key,
       ["linux-x64", "linux-arm64", "windows-x64", "windows-arm64", "darwin-x64", "darwin-arm64"]);
-    controls.capability = field(platformRows, "max_capability", "Max capability", data.max_capability || "read",
+    controls.capability = field(platformRows, "max_capability", t("Max capability"), data.max_capability || "read",
       ["read", "write", "mcp", "unrestricted"]);
 
     const official = data.official_installer || {};
@@ -80,19 +81,19 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     const officialRows = [];
     const shellRows = [];
     const officialSection = el("div", { class: "form" },
-      el("h4", { class: "sub-title" }, "Official installer (default)"));
-    controls.official_shell = field(shellRows, "official_shell", "Installer shell",
+      el("h4", { class: "sub-title" }, t("Official installer (default)")));
+    controls.official_shell = field(shellRows, "official_shell", t("Installer shell"),
       official.shell ?? (data.install ? "" : defaultShell(key)), ["", "bash", "powershell"]);
-    controls.official_shell.children[0].textContent = "Disabled (pinned binary only)";
-    controls.official_url = field(officialRows, "official_url", "Installer HTTPS URL", official.url);
-    controls.official_binary_name = field(officialRows, "official_binary_name", "Binary name", official.binary_name);
-    controls.official_binary_paths = field(officialRows, "official_binary_paths", "Candidate binary paths (one per line)",
+    controls.official_shell.children[0].textContent = t("Disabled (pinned binary only)");
+    controls.official_url = field(officialRows, "official_url", t("Installer HTTPS URL"), official.url);
+    controls.official_binary_name = field(officialRows, "official_binary_name", t("Binary name"), official.binary_name);
+    controls.official_binary_paths = field(officialRows, "official_binary_paths", t("Candidate binary paths (one per line)"),
       (official.binary_paths || []).join("\n"), null, true);
-    controls.official_update = field(officialRows, "official_update", "Update strategy",
+    controls.official_update = field(officialRows, "official_update", t("Update strategy"),
       official.update_argv?.length ? "update" : "reinstall", ["reinstall", "update"]);
-    controls.official_update.children[0].textContent = "Re-run official installer";
-    controls.official_update.children[1].textContent = "CLI subcommand: update";
-    const command = el("p", { class: "hint mono", "aria-label": "Installer command preview" });
+    controls.official_update.children[0].textContent = t("Re-run official installer");
+    controls.official_update.children[1].textContent = t("CLI subcommand: update");
+    const command = el("p", { class: "hint mono", "aria-label": t("Installer command preview") });
     officialFields.append(propertyRows(officialRows), command);
     officialSection.append(propertyRows(shellRows), officialFields);
     const updateOfficial = () => {
@@ -112,21 +113,21 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     updateOfficial();
 
     const pinnedRows = [];
-    for (const [name, label] of [["version", "Version"], ["binary", "Binary name"], ["sha256", "SHA-256"]])
+    for (const [name, label] of [["version", t("Version")], ["binary", t("Binary name")], ["sha256", "SHA-256"]])
       controls[name] = field(pinnedRows, name, label, pin[name] || "");
-    controls.format = field(pinnedRows, "format", "Format", pin.format || "raw", ["raw", "tar.gz", "zip"]);
-    controls.urls = field(pinnedRows, "urls", "Download URLs (one per line)", (pin.urls || []).join("\n"), null, true);
-    controls.member = field(pinnedRows, "member", "Archive member (tar.gz / zip)", pin.member || "");
+    controls.format = field(pinnedRows, "format", t("Format"), pin.format || "raw", ["raw", "tar.gz", "zip"]);
+    controls.urls = field(pinnedRows, "urls", t("Download URLs (one per line)"), (pin.urls || []).join("\n"), null, true);
+    controls.member = field(pinnedRows, "member", t("Archive member (tar.gz / zip)"), pin.member || "");
     controls.original = data;
-    controls.layout = field(pinnedRows, "archive_layout", "Archive layout", pin.directory ? "directory" : "member", ["member", "directory"]);
-    controls.layout.children[0].textContent = "Single binary (member)";
-    controls.layout.children[1].textContent = "Directory bundle (directory + entrypoint)";
-    controls.directory = field(pinnedRows, "directory", "Archive directory", pin.directory || "");
-    controls.entrypoint = field(pinnedRows, "entrypoint", "Archive entrypoint", pin.entrypoint || "");
-    controls.entrypoint_args = field(pinnedRows, "entrypoint_args", "Entrypoint args (optional)", (pin.entrypoint_args || []).join(", "), null, true);
+    controls.layout = field(pinnedRows, "archive_layout", t("Archive layout"), pin.directory ? "directory" : "member", ["member", "directory"]);
+    controls.layout.children[0].textContent = t("Single binary (member)");
+    controls.layout.children[1].textContent = t("Directory bundle (directory + entrypoint)");
+    controls.directory = field(pinnedRows, "directory", t("Archive directory"), pin.directory || "");
+    controls.entrypoint = field(pinnedRows, "entrypoint", t("Archive entrypoint"), pin.entrypoint || "");
+    controls.entrypoint_args = field(pinnedRows, "entrypoint_args", t("Entrypoint args (optional)"), (pin.entrypoint_args || []).join(", "), null, true);
     const pinnedGrid = propertyRows(pinnedRows);
     const pinned = el("details", { class: "decl-pinned", open: Boolean(data.install) },
-      el("summary", {}, "Pinned binary (optional, SHA-256)"), pinnedGrid);
+      el("summary", {}, t("Pinned binary (optional, SHA-256)")), pinnedGrid);
     const updateMember = () => {
       const archive = ["tar.gz", "zip"].includes(controls.format.value);
       pinnedGrid.setRowHidden(controls.layout, !archive);
@@ -138,10 +139,10 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     controls.layout.addEventListener("change", updateMember);
     controls.format.addEventListener("change", updateMember);
     updateMember();
-    controls.heading = el("h4", { class: "sub-title" }, `Platform ${platforms.length + 1}`);
-    const removePlatform = button("Remove", () => {
+    controls.heading = el("h4", { class: "sub-title" }, t`Platform ${platforms.length + 1}`);
+    const removePlatform = button(t("Remove"), () => {
       platforms = platforms.filter((p) => p !== controls); row.remove();
-      platforms.forEach((p, index) => { p.heading.textContent = `Platform ${index + 1}`; });
+      platforms.forEach((p, index) => { p.heading.textContent = t`Platform ${index + 1}`; });
     });
     removePlatform.className = "btn btn-sm btn-quiet-danger";
     row.append(el("div", { class: "sub-head" }, controls.heading, removePlatform), propertyRows(platformRows), officialSection, pinned);
@@ -156,31 +157,31 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     const section = (title, grid) => el("div", { class: "sub-section" }, el("h4", { class: "sub-title" }, title), grid);
     const identityRows = [];
     const identity = base.identity || {};
-    for (const [key, label] of [["id", "ID"], ["display_name", "Display name"], ["publisher", "Publisher"]])
+    for (const [key, label] of [["id", "ID"], ["display_name", t("Display name")], ["publisher", t("Publisher")]])
       fields[key] = field(identityRows, key, label, identity[key] || "");
-    fields.driver = field(identityRows, "driver", "Driver", base.driver?.id || "cli.acp", ["cli.acp", "cli.print", "claude.agent-sdk", "codex.app-server"]);
-    form.append(section("Identity", propertyRows(identityRows)), el("h4", { class: "sub-title" }, "Platforms"), platformList, el("div", { class: "form-actions" }, button("Add platform", () => addPlatform())));
+    fields.driver = field(identityRows, "driver", t("Driver"), base.driver?.id || "cli.acp", ["cli.acp", "cli.print", "claude.agent-sdk", "codex.app-server"]);
+    form.append(section(t("Identity"), propertyRows(identityRows)), el("h4", { class: "sub-title" }, t("Platforms")), platformList, el("div", { class: "form-actions" }, button(t("Add platform"), () => addPlatform())));
     const entries = Object.entries(base.platforms || {});
     if (entries.length) entries.forEach(([key, data]) => addPlatform(key, data));
     else addPlatform();
     const networkRows = [];
-    for (const [key, label] of [["download_hosts", "Download hosts"], ["login_hosts", "Login hosts"], ["runtime_hosts", "Runtime hosts"]])
+    for (const [key, label] of [["download_hosts", t("Download hosts")], ["login_hosts", t("Login hosts")], ["runtime_hosts", t("Runtime hosts")]])
       fields[key] = field(networkRows, key, label, (base.network?.[key] || []).join(", "));
-    form.append(section("Network", propertyRows(networkRows)));
+    form.append(section(t("Network"), propertyRows(networkRows)));
     const operationsRows = [];
-    fields.login = field(operationsRows, "login", "Login command preset", base.operations?.login?.argv?.join(" ") || "login",
+    fields.login = field(operationsRows, "login", t("Login command preset"), base.operations?.login?.argv?.join(" ") || "login",
       ["login", "login --device-auth", "auth login --claudeai", "-p /usage --output-format json"]);
-    fields.flow = field(operationsRows, "flow", "Login flow", base.operations?.login?.flow || "browser_wait",
+    fields.flow = field(operationsRows, "flow", t("Login flow"), base.operations?.login?.flow || "browser_wait",
       ["device_code", "browser_wait", "paste_code"]);
-    fields.status = field(operationsRows, "status", "Status command preset", base.operations?.status?.argv?.join(" ") || "status",
+    fields.status = field(operationsRows, "status", t("Status command preset"), base.operations?.status?.argv?.join(" ") || "status",
       ["status", "login status", "models", "status --format json", "auth status --json", "-p /usage --output-format json"]);
-    fields.pattern = field(operationsRows, "signed_out_pattern", "Signed-out pattern (optional)", base.operations?.status?.signed_out_pattern || "");
-    fields.argv = field(operationsRows, "print_argv", "Print driver argv", base.print?.argv?.join(" ") || "-- {prompt}",
+    fields.pattern = field(operationsRows, "signed_out_pattern", t("Signed-out pattern (optional)"), base.operations?.status?.signed_out_pattern || "");
+    fields.argv = field(operationsRows, "print_argv", t("Print driver argv"), base.print?.argv?.join(" ") || "-- {prompt}",
       ["-- {prompt}", "--prompt={prompt}"]);
     const acpArgv = base.acp?.argv?.join(" ") || "acp --model {model}";
-    fields.acp = field(operationsRows, "acp_argv", "ACP driver argv", acpArgv,
+    fields.acp = field(operationsRows, "acp_argv", t("ACP driver argv"), acpArgv,
       [...new Set(["acp --model {model}", "acp", acpArgv])], false,
-      "ACP driver argv: acp --model {model}. Template-specific ACP arguments are preserved. The server validates supported capability and command combinations.");
+      t("ACP driver argv: acp --model {model}. Template-specific ACP arguments are preserved. The server validates supported capability and command combinations."));
     const operationsGrid = propertyRows(operationsRows);
     const updateDriver = () => {
       operationsGrid.setRowHidden(fields.argv, fields.driver.value !== "cli.print");
@@ -188,13 +189,13 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     };
     fields.driver.addEventListener("change", updateDriver);
     updateDriver();
-    form.append(section("Operations", operationsGrid), el("div", { class: "form-actions" },
-      button("Preview JSON", () => { build(); show("json"); })));
+    form.append(section(t("Operations"), operationsGrid), el("div", { class: "form-actions" },
+      button(t("Preview JSON"), () => { build(); show("json"); })));
   };
   const build = () => {
     const id = fields.id.value.trim();
-    if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error("ID must be a lowercase slug.");
-    if (!platforms.length) throw new Error("Add at least one platform.");
+    if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new Error(t("ID must be a lowercase slug."));
+    if (!platforms.length) throw new Error(t("Add at least one platform."));
     const doc = structuredClone(base);
     doc.schema = "kotoyose.provider-data/1";
     const previousId = base.identity?.id;
@@ -205,7 +206,7 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     doc.platforms = {};
     for (const p of platforms) {
       const key = p.platform.value;
-      if (doc.platforms[key]) throw new Error("Each platform may appear only once.");
+      if (doc.platforms[key]) throw new Error(t("Each platform may appear only once."));
       const { install: _previousInstall, ...original } = p.original;
       const platform = { ...original, max_capability: p.capability.value };
       doc.platforms[key] = platform;
@@ -266,7 +267,7 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     if (!form.hidden) buildIfNeeded();
     const text = editor.value;
     const doc = JSON.parse(text);
-    if (doc?.schema !== "kotoyose.provider-data/1") throw new Error("Expected kotoyose.provider-data/1 schema.");
+    if (doc?.schema !== "kotoyose.provider-data/1") throw new Error(t("Expected kotoyose.provider-data/1 schema."));
     const formAtSave = state();
     const next = await api.uploadProviderDeclaration(new TextEncoder().encode(text));
     // The uploaded bytes become the baseline; edits made while the upload was running stay unsaved.
@@ -275,46 +276,46 @@ export function declarationEditor({ row, templates = [], name, preview, back, on
     previewPending = false;
     if (builder.isConnected) onSave(next, doc.identity.id);
   };
-  const formTab = button("Form builder", () => { load(editor.value || "{}"); show("form"); });
-  const jsonTab = button("JSON editor", () => { if (!form.hidden && fields.id?.value.trim()) buildIfNeeded(); show("json"); });
+  const formTab = button(t("Form builder"), () => { load(editor.value || "{}"); show("form"); });
+  const jsonTab = button(t("JSON editor"), () => { if (!form.hidden && fields.id?.value.trim()) buildIfNeeded(); show("json"); });
   formTab.className = "seg-btn";
   jsonTab.className = "seg-btn";
-  const file = el("input", { type: "file", class: "input", hidden: true, accept: "application/json,.json", "aria-label": "Load declaration file" });
+  const file = el("input", { type: "file", class: "input", hidden: true, accept: "application/json,.json", "aria-label": t("Load declaration file") });
   file.addEventListener("change", async () => {
     try { if (file.files?.[0]) { load(await file.files[0].text()); show("json"); } }
     catch (error) { message.className = "error"; message.textContent = error.message; }
   });
   json.append(editor, file, el("div", { class: "form-actions" },
-    el("div", { class: "probe-actions" }, button("Import .json file", () => file.click()),
-      button("Format JSON", () => { editor.value = JSON.stringify(JSON.parse(editor.value), null, 2); }))));
+    el("div", { class: "probe-actions" }, button(t("Import .json file"), () => file.click()),
+      button(t("Format JSON"), () => { editor.value = JSON.stringify(JSON.parse(editor.value), null, 2); }))));
   let templateControls;
   if (templates.length) {
-    const templateSelect = el("select", { class: "input decl-template-select", "aria-label": "Template preset" },
+    const templateSelect = el("select", { class: "input decl-template-select", "aria-label": t("Template preset") },
       templates.map((item) => {
         const label = installationLabel(item, item.version, true);
         return el("option", { value: item.id }, label ? `${name(item)} (${label})` : name(item));
       }));
     templateSelect.value = templates[0].id;
-    templateControls = el("div", { class: "probe-actions" }, templateSelect, button("Load template", () => {
+    templateControls = el("div", { class: "probe-actions" }, templateSelect, button(t("Load template"), () => {
       const template = templates.find((item) => item.id === templateSelect.value);
-      if (!template) throw new Error("Template is unavailable.");
+      if (!template) throw new Error(t("Template is unavailable."));
       load(template.document); show("form");
     }));
   }
   const header = editorHeader({
     name: el("h2", { class: "editor-name" }, title),
     status: message,
-    actions: [el("a", { class: "btn btn-sm", href: back }, "Cancel"), button(row ? "Save" : "Create", save, true)],
+    actions: [el("a", { class: "btn btn-sm", href: back }, t("Cancel")), button(row ? t("Save") : t("Create"), save, true)],
   });
   header.classList.add("provider-pane-header");
   builder.append(el("div", { class: "sub-head" },
-    el("div", { class: "seg-group", "aria-label": "Declaration editor mode" }, formTab, jsonTab), templateControls),
+    el("div", { class: "seg-group", "aria-label": t("Declaration editor mode") }, formTab, jsonTab), templateControls),
   form, json);
   load(preview ?? row?.document ?? "{}");
   show(preview === undefined ? "form" : "json");
   if (preview !== undefined) {
     message.className = "success-note";
-    message.textContent = "Version fetched. Preview JSON before saving.";
+    message.textContent = t("Version fetched. Preview JSON before saving.");
   }
   // Value-based: an untouched editor is clean, and switching tabs or typing the saved text back changes nothing.
   const tracker = createDirtyTracker(null, {

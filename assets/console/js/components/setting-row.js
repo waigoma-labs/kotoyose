@@ -2,6 +2,7 @@
 // the name is for what the name cannot say; what only some need is behind the row's (i) or in a fold.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { icon } from "./icons.js";
 
 /** A list of `settingRow`s, with an optional heading above it. */
@@ -34,7 +35,7 @@ export function settingRow({ title, description = null, info = null, sub = false
   const about = el("p", { class: "setting-row-description" }, description);
   const detail = el("div", { class: "setting-row-detail" });
   const more = el("div", { class: "setting-row-info", hidden: true });
-  const infoButton = el("button", { class: "setting-info", type: "button", "aria-expanded": "false", "aria-label": `About: ${title}`, onclick: () => {
+  const infoButton = el("button", { class: "setting-info", type: "button", "aria-expanded": "false", "aria-label": t`About: ${title}`, onclick: () => {
     more.hidden = !more.hidden;
     infoButton.setAttribute("aria-expanded", String(!more.hidden));
   } }, icon("info", { size: 15 }));
@@ -81,7 +82,7 @@ export function openButton(title, onChange) {
   button.setOpen = (next) => {
     open = next;
     button.setAttribute("aria-expanded", String(next));
-    button.setAttribute("aria-label", `${next ? "Close" : "Open"}: ${title}`);
+    button.setAttribute("aria-label", `${next ? t("Close") : t("Open")}: ${title}`);
   };
   button.setOpen(false);
   return button;
@@ -99,7 +100,7 @@ export function fold(title, value, ...nodes) {
 }
 
 export const noteList = (lines) => el("ul", { class: "setting-notes" }, lines.map((text) => el("li", {}, text)));
-export const howItWorks = (lines, ...nodes) => fold("How it works", null, noteList(lines), ...nodes);
+export const howItWorks = (lines, ...nodes) => fold(t("How it works"), null, noteList(lines), ...nodes);
 
 /** The state a setting is in, in words, where no switch shows it: "Off", "Needs a model". */
 export const stateText = (text, tone = null) => el("span", { class: tone ? `setting-state is-${tone}` : "setting-state" }, text);
@@ -119,13 +120,13 @@ export function switchControl({ label, checked = false, onChange }) {
 /** Load a row's value; a failure stays in its row with a Retry, so the other rows still work. */
 export function loadRow(row, load, show) {
   row.setError("");
-  row.setSide(el("span", { class: "setting-state", role: "status", "aria-busy": "true" }, "Loading…"));
+  row.setSide(el("span", { class: "setting-state", role: "status", "aria-busy": "true" }, t("Loading…")));
   load().then((value) => {
     if (row.isConnected) show(value);
   }, (error) => {
     if (!row.isConnected) return;
-    row.setSide(el("button", { class: "btn btn-sm", type: "button", onclick: () => loadRow(row, load, show) }, "Retry"));
-    row.setError(`Could not load the setting: ${error.message}`);
+    row.setSide(el("button", { class: "btn btn-sm", type: "button", onclick: () => loadRow(row, load, show) }, t("Retry")));
+    row.setError(t`Could not load the setting: ${error.message}`);
   });
 }
 
@@ -167,8 +168,9 @@ export function toggleRow({ title, description, info, load, save }) {
  * @param {(data: object) => string|Node|null} options.value the value shown on the right
  * @param {(data: object, saved: (data: object, note?: string) => void) => Node|null} options.form null: nothing to change
  * @param {(row: HTMLElement, data: object) => void} [options.onShow] runs each time new data is shown
+ * @param {boolean} [options.open] the form is open from the start
  */
-export function formRow({ title, description, info, sub = false, load, value, form, onShow = () => {} }) {
+export function formRow({ title, description, info, sub = false, open = false, load, value, form, onShow = () => {} }) {
   const row = settingRow({ title, description, info, sub });
   loadRow(row, load, (initial) => {
     // Closing only hides the form: what is being typed is still there when it opens again.
@@ -185,12 +187,13 @@ export function formRow({ title, description, info, sub = false, load, value, fo
       row.setToggle(node ? button : null);
       onShow(row, data);
     };
-    const saved = (next, note = "Saved.") => {
+    const saved = (next, note = t("Saved.")) => {
       show(next, note);
       setOpen(false);
       button.focus();
     };
     show(initial);
+    if (open) setOpen(true);
   });
   return row;
 }

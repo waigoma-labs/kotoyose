@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// 既定の置き場。他の Host 状態と同じ `~/.local/share/kotoyose` 配下。
 pub(crate) fn default_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join(".local/share/kotoyose/bridge-sessions")
+    kotoyose_runtime::home::state_path("bridge-sessions")
 }
 
 /// 会話キーや owner は任意の文字列なので、パスには hash した値だけを使う。

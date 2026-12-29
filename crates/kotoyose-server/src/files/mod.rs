@@ -95,7 +95,7 @@ impl FileLimits {
 
 /// `KOTOYOSE_INBOX_DIR` が無いときの、状態フォルダの下の `inbox`。
 fn default_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/kotoyose/inbox")
+    kotoyose_runtime::home::state_path("inbox")
 }
 
 /// 受け取りの失敗。

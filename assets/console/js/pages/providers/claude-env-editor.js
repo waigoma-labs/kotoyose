@@ -1,5 +1,6 @@
 // Claude Code に渡す追加の環境変数の編集欄。キーは許可リストから選ぶ。
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { selectInput, setSelectChoices, textInput } from "../../components/form.js";
 
 export function claudeEnvEditor({ rows = [], allowlist: initial = [] }) {
@@ -8,17 +9,17 @@ export function claudeEnvEditor({ rows = [], allowlist: initial = [] }) {
   const list = el("div", { class: "stack key-rows" });
   const changed = () => list.dispatchEvent(new Event("input", { bubbles: true }));
   const make = ({ key, value }) => ({
-    key: selectInput(key || allowlist[0] || "", allowlist, { "aria-label": "Environment variable name" }),
-    value: textInput(value, { "aria-label": "Environment variable value", placeholder: "Value" }),
+    key: selectInput(key || allowlist[0] || "", allowlist, { "aria-label": t("Environment variable name") }),
+    value: textInput(value, { "aria-label": t("Environment variable value"), placeholder: t("Value") }),
   });
   function draw() {
     list.replaceChildren(...state.map((row, index) => {
-      row.key.setAttribute("aria-label", `Variable ${index + 1} name`);
-      row.value.setAttribute("aria-label", `Variable ${index + 1} value`);
+      row.key.setAttribute("aria-label", t`Variable ${index + 1} name`);
+      row.value.setAttribute("aria-label", t`Variable ${index + 1} value`);
       return el("div", { class: "env-row" },
       row.key, row.value,
-      el("button", { type: "button", class: "btn btn-sm", "aria-label": `Remove variable ${index + 1}`,
-        onclick: () => { state.splice(index, 1); draw(); changed(); } }, "Remove"));
+      el("button", { type: "button", class: "btn btn-sm", "aria-label": t`Remove variable ${index + 1}`,
+        onclick: () => { state.splice(index, 1); draw(); changed(); } }, t("Remove")));
     }));
   }
   const setRows = (next) => {
@@ -32,10 +33,10 @@ export function claudeEnvEditor({ rows = [], allowlist: initial = [] }) {
     draw();
     changed();
     state.at(-1).value.focus();
-  } }, "Add variable");
+  } }, t("Add variable"));
   return {
-    node: el("div", { class: "stack", role: "group", "aria-label": "Claude Code environment" }, list, add,
-      el("p", { class: "hint" }, "Extra variables for the Claude Code process, such as model names and timeouts. Values are stored in the config as text.")),
+    node: el("div", { class: "stack", role: "group", "aria-label": t("Claude Code environment") }, list, add,
+      el("p", { class: "hint" }, t("Extra variables for the Claude Code process, such as model names and timeouts. Values are stored in the config as text."))),
     read: () => state.map((row) => ({ key: row.key.value, value: row.value.value })),
     setRows,
     // 許可リストは非同期に届く。届いたら選択肢を差し替え、今の値は残す。

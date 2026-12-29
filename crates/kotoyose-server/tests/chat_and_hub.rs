@@ -1249,6 +1249,23 @@ async fn admin_paths_reject_outside_roots_and_symlink_escape() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(json_body(response).await["parent"].is_null());
+    let make = |path: std::path::PathBuf| {
+        send(
+            &app,
+            request("POST", "/admin/browse", json!({ "path": path }), None),
+        )
+    };
+    let made = make(allowed.path().join("new")).await;
+    assert_eq!(made.status(), StatusCode::OK);
+    assert_eq!(json_body(made).await["created"], true);
+    assert!(allowed.path().join("new").is_dir());
+    for path in [
+        outside.path().join("new"),
+        allowed.path().join("escape/new"),
+    ] {
+        assert_eq!(make(path).await.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(!outside.path().join("new").exists());
     for path in [
         outside.path().to_path_buf(),
         allowed.path().join("escape"),

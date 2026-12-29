@@ -3,6 +3,7 @@
 
 import { el, svgEl } from "../../core/dom.js";
 import { count } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { contextOccupancyTone } from "./chat-metrics.js";
 
 const RING_SIZE = 88;
@@ -10,8 +11,8 @@ const RING_RADIUS = 36;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const BREAKDOWN_MISSING_HINT = Object.freeze({
-  noTurns: "Static prompt, skill, sandbox, and MCP breakdown appears once a turn starts.",
-  unavailable: "Context breakdown is not available for this session.",
+  noTurns: t("Static prompt, skill, sandbox, and MCP breakdown appears once a turn starts."),
+  unavailable: t("Context breakdown is not available for this session."),
 });
 
 function buildOccupancyRing(context) {
@@ -51,7 +52,7 @@ function buildOccupancyRing(context) {
 }
 
 function formatTokenValue(tokens) {
-  return tokens !== null && tokens !== undefined ? `${count(tokens)} tokens` : "—";
+  return tokens !== null && tokens !== undefined ? t`${count(tokens)} tokens` : "—";
 }
 
 function formatOccupancyHeader(context) {
@@ -60,24 +61,24 @@ function formatOccupancyHeader(context) {
   if (hasTokens && hasWindow) {
     return {
       numbers: `${count(context.tokens)} / ${count(context.window)}`,
-      subtitle: `${context.percent}% of context window used`,
+      subtitle: t`${context.percent}% of context window used`,
     };
   }
   if (hasTokens && !hasWindow) {
     return {
       numbers: `${count(context.tokens)} / —`,
-      subtitle: "Context window unknown",
+      subtitle: t("Context window unknown"),
     };
   }
   if (!hasTokens && hasWindow) {
     return {
       numbers: `— / ${count(context.window)}`,
-      subtitle: "Current context usage unknown",
+      subtitle: t("Current context usage unknown"),
     };
   }
   return {
     numbers: "—",
-    subtitle: "Context occupancy unavailable for this session",
+    subtitle: t("Context occupancy unavailable for this session"),
   };
 }
 
@@ -90,16 +91,16 @@ function buildBreakdownList(breakdown) {
   const mcpValue = breakdown.mcpServers.length > 0
     ? el("span", { class: "chat-context-mcp-val" },
       el("span", { class: "chips" }, breakdown.mcpServers.map((name) => el("span", { class: "chip mono" }, name))),
-      el("span", { class: "small muted" }, "size unknown"))
+      el("span", { class: "small muted" }, t("size unknown")))
     : el("span", { class: "chat-context-row-val small muted" },
-      breakdown.available ? "None (size unknown)" : "—");
+      breakdown.available ? t("None (size unknown)") : "—");
 
   rows.push(el("div", { class: "chat-context-row" },
-    el("span", { class: "chat-context-row-label" }, "MCP servers"),
+    el("span", { class: "chat-context-row-label" }, t("MCP servers")),
     mcpValue));
 
   rows.push(el("div", { class: "chat-context-row chat-context-row--remainder" },
-    el("span", { class: "chat-context-row-label" }, "Conversation and CLI internals"),
+    el("span", { class: "chat-context-row-label" }, t("Conversation and CLI internals")),
     el("span", { class: "chat-context-row-val mono" }, formatTokenValue(breakdown.remainder))));
 
   return el("div", { class: "chat-context-breakdown" }, rows);
@@ -115,7 +116,7 @@ export function mountContextPanel() {
     const summaryCard = el("section", { class: "chat-context-summary" },
       buildOccupancyRing(context),
       el("div", { class: "chat-context-meta" },
-        el("div", { class: "small muted" }, "Context occupancy"),
+        el("div", { class: "small muted" }, t("Context occupancy")),
         el("div", { class: "chat-context-numbers mono" }, header.numbers),
         el("div", { class: "small muted" }, header.subtitle)));
 
@@ -126,7 +127,7 @@ export function mountContextPanel() {
       : null;
 
     const breakdownCard = el("section", { class: "chat-context-section" },
-      el("h2", { class: "chat-context-heading" }, "Breakdown"),
+      el("h2", { class: "chat-context-heading" }, t("Breakdown")),
       buildBreakdownList(breakdown),
       missingHint);
 

@@ -98,7 +98,7 @@ async fn attached_turn_refused_while_draining() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod release {
     use super::*;
-    use kotoyose_server::host_update::HostUpdate;
+    use kotoyose_server::host_update::{HostUpdate, Method};
     use kotoyose_sources::{
         http::SourceHttp,
         policy::{Endpoints, Limits},
@@ -114,6 +114,8 @@ mod release {
         WrongSize,
         WrongName,
         WrongUrl,
+        /// Windows: インストーラーをそのまま使う。
+        Setup,
     }
 
     async fn upstream(
@@ -128,7 +130,12 @@ mod release {
         } else {
             format!("/releases/waigoma-labs/kotoyose/releases/download/v{version}")
         };
-        let name = format!("kotoyose-{version}-linux-x64.tar.gz");
+        let setup = matches!(asset, Asset::Setup);
+        let name = if setup {
+            format!("Kotoyose-Setup-{version}.exe")
+        } else {
+            format!("kotoyose-{version}-linux-x64.tar.gz")
+        };
         // gzip ustar with one regular file, kotoyose-999.0.0/bin/kotoyose-server.
         let archive = hex::decode(ARCHIVE).unwrap();
         let checksum = format!("{:x}  {name}\n", Sha256::digest(&archive));
@@ -168,7 +175,12 @@ mod release {
             "waigoma-labs/kotoyose".into(),
             true,
         )
-        .with_download_base(download_base);
+        .with_download_base(download_base)
+        .with_method(Some(if setup {
+            Method::Setup
+        } else {
+            Method::Replace
+        }));
         (temp, std::sync::Arc::new(update))
     }
 
@@ -213,6 +225,19 @@ mod release {
     }
 
     #[tokio::test]
+    async fn download_stages_the_windows_setup_as_it_is() {
+        let (temp, update) = upstream(VERSION, Asset::Setup).await;
+        update.check().await;
+        assert_eq!(download(&update).await["phase"], "ready");
+        let staging = temp.path().join(".kotoyose-update");
+        assert_eq!(
+            std::fs::read(staging.join("kotoyose-setup.exe")).unwrap(),
+            hex::decode(ARCHIVE).unwrap()
+        );
+        assert_eq!(std::fs::read_dir(staging).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
     async fn download_rejects_mismatched_asset_size() {
         let (temp, update) = upstream(VERSION, Asset::WrongSize).await;
         update.check().await;
@@ -245,7 +270,7 @@ mod release {
     async fn download_retry_replaces_stale_staging_files() {
         let (temp, update) = upstream(VERSION, Asset::Valid).await;
         let staging = temp.path().join(".kotoyose-update");
-        let archive = staging.join(format!("{VERSION}.tar.gz"));
+        let archive = staging.join(format!("{VERSION}.download"));
         let binary = staging.join("kotoyose-server");
         std::fs::create_dir_all(&archive).unwrap();
         update.check().await;

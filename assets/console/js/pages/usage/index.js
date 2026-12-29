@@ -6,6 +6,7 @@ import { pageHeader } from "../../components/page.js";
 import { errorState, loadingState } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { clockLabel } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { hourlyCard } from "./chart.js";
 import { recentTable } from "./recent.js";
 import { statCards, statsError } from "./stats.js";
@@ -15,22 +16,22 @@ const RECENT_LIMIT = 25;
 
 export async function renderUsage(main) {
   main.classList.add("main--wide");
-  const statusStamp = el("span", { class: "mono small muted" }, "Loading…");
+  const statusStamp = el("span", { class: "mono small muted" }, t("Loading…"));
   const statsGrid = statGrid(statCards({}));
   const hourly = hourlyCard();
   const recentBody = el("div", {}, loadingState());
   const recentCard = card({
-    title: "Recent requests",
-    actions: el("span", { class: "small muted" }, `Latest ${RECENT_LIMIT}`),
+    title: t("Recent requests"),
+    actions: el("span", { class: "small muted" }, t`Latest ${RECENT_LIMIT}`),
     flush: true,
     body: recentBody,
-    ariaLabel: "Recent requests",
+    ariaLabel: t("Recent requests"),
   });
 
   main.append(
     pageHeader({
-      title: "Usage",
-      subtitle: "Request volume, token usage, and recent activity.",
+      title: t("Usage"),
+      subtitle: t("Request volume, token usage, and recent activity."),
       actions: statusStamp,
     }),
     statsGrid,
@@ -82,11 +83,11 @@ export async function renderUsage(main) {
 
       recentBody.replaceChildren(recentRes.status === "fulfilled"
         ? recentTable((recentRes.value && recentRes.value.items) || [])
-        : errorState(`Recent requests are unavailable: ${recentRes.reason.message}`));
+        : errorState(t`Recent requests are unavailable: ${recentRes.reason.message}`));
 
       statusStamp.textContent = document.hidden
-        ? "Auto-refresh paused"
-        : `Auto-refresh 10s · ${clockLabel(new Date().toISOString())}`;
+        ? t("Auto-refresh paused")
+        : t`Auto-refresh 10s · ${clockLabel(new Date().toISOString())}`;
     } finally {
       inFlight = false;
     }
@@ -111,7 +112,7 @@ export async function renderUsage(main) {
     }
     if (document.hidden) {
       stopTimer();
-      statusStamp.textContent = "Auto-refresh paused";
+      statusStamp.textContent = t("Auto-refresh paused");
     } else {
       loadData();
       startTimer();

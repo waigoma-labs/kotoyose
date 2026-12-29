@@ -10,6 +10,7 @@ use kotoyose_domain::{
     ConfigV2, Machine, McpServer, ModelOverride, ModelRef, Place, TagKind, ToolsetRef,
     remove_toolset_refs,
 };
+use kotoyose_runtime::paths::simplified;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -356,6 +357,31 @@ pub async fn reload(
 pub struct BrowseQuery {
     path: Option<PathBuf>,
 }
+/// この PC のうち、Console から見てよい範囲。
+async fn browse_roots(state: &AppState) -> Vec<PathBuf> {
+    let mut roots = environment_roots("KOTOYOSE_BROWSE_ROOTS");
+    roots.extend(kotoyose_runtime::home::user_home());
+    for alias in state.config.read().await.aliases.values() {
+        roots.extend(alias.cwd.iter().map(PathBuf::from));
+        roots.extend(alias.cwd_allowed_roots.iter().map(PathBuf::from));
+    }
+    roots
+}
+
+/// Admin + CSRF で、`browse` が見せる範囲にフォルダを作る。既にあれば、そのフォルダを返す。
+pub async fn create_folder(
+    _admin: RequireAdmin,
+    State(state): State<Arc<AppState>>,
+    parts: Parts,
+    Json(body): Json<super::folders::CreateBody>,
+) -> Result<Json<kotoyose_protocol::FolderCreateResult>, AppError> {
+    require_admin_csrf(&parts)?;
+    let roots = browse_roots(&state).await;
+    super::folders::create_on_host(body.path, roots)
+        .await
+        .map(Json)
+}
+
 pub async fn browse(
     _admin: RequireAdmin,
     State(state): State<Arc<AppState>>,
@@ -363,8 +389,7 @@ pub async fn browse(
 ) -> Result<Json<Value>, AppError> {
     let path = match query.path {
         Some(p) if !p.as_os_str().is_empty() && p != std::path::Path::new("~") => p,
-        _ => std::env::var_os("HOME")
-            .map(PathBuf::from)
+        _ => kotoyose_runtime::home::user_home()
             .ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "home unavailable"))?,
     };
     if !path.is_absolute() {
@@ -376,19 +401,14 @@ pub async fn browse(
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(|_| AppError::new(StatusCode::NOT_FOUND, "directory not found"))?;
-    let mut roots = environment_roots("KOTOYOSE_BROWSE_ROOTS");
-    if let Some(home) = std::env::var_os("HOME") {
-        roots.push(PathBuf::from(home));
-    }
-    for alias in state.config.read().await.aliases.values() {
-        roots.extend(alias.cwd.iter().map(PathBuf::from));
-        roots.extend(alias.cwd_allowed_roots.iter().map(PathBuf::from));
-    }
-    let roots = canonical_roots(roots);
+    let roots = canonical_roots(browse_roots(&state).await);
     require_contained(&path, &roots, "path outside allowed roots")?;
+    // 許可した範囲とは、どちらも実パスの表記 (Windows では `\\?\`) のまま比べる。
     let parent = path
         .parent()
-        .filter(|p| roots.iter().any(|root| p.starts_with(root)));
+        .filter(|p| roots.iter().any(|root| p.starts_with(root)))
+        .map(|parent| simplified(parent.to_owned()));
+    let path = simplified(path);
     let mut reader = tokio::fs::read_dir(&path)
         .await
         .map_err(|_| AppError::new(StatusCode::FORBIDDEN, "directory unavailable"))?;

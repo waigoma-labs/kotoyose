@@ -1,8 +1,9 @@
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { CONSENT_LABEL } from "./selection/workspace-model.js";
 import { HANDOFF_CONSENT_LABEL } from "./helpers.js";
 
-export const FILES_CONSENT_LABEL = "Allow the attached files for a model that may train on your data";
+export const FILES_CONSENT_LABEL = t("Allow the attached files for a model that may train on your data");
 
 /**
  * The strip peeking out above the composer box: the two consents for a model that may train on the data (this
@@ -23,9 +24,9 @@ export function mountSendNotice() {
   const folderLabel = el("label", { class: "chat-send-consent", hidden: true }, folderBox, folderText);
   // Child only: consent to give the attached files (not a folder) to the model.
   const attachedBox = el("input", { type: "checkbox", "aria-label": FILES_CONSENT_LABEL });
-  const attachedLabel = el("label", { class: "chat-send-consent", hidden: true }, attachedBox, el("span", {}, "attached files"));
+  const attachedLabel = el("label", { class: "chat-send-consent", hidden: true }, attachedBox, el("span", {}, t("attached files")));
   const consentLine = el("div", { class: "chat-send-notice-consent", hidden: true },
-    el("span", { class: "chat-send-notice-lead" }, "This model may train on your data. Share with it:"),
+    el("span", { class: "chat-send-notice-lead" }, t("This model may train on your data. Share with it:")),
     handoffLabel, folderLabel, attachedLabel);
   // The strip is the one live region; its lines carry no role of their own.
   const noteLine = el("div", { class: "chat-send-notice-note", hidden: true });
@@ -49,14 +50,14 @@ export function mountSendNotice() {
     handoffLabel.hidden = !handoff;
     if (handoff) {
       handoffBox.checked = Boolean(handoff.checked);
-      const turns = Number.isFinite(handoff.turns) ? ` (${handoff.turns} ${handoff.turns === 1 ? "turn" : "turns"})` : "";
-      handoffText.textContent = `this conversation${turns}`;
+      const turns = Number.isFinite(handoff.turns) ? ` (${counted(handoff.turns, "turn")})` : "";
+      handoffText.textContent = t`this conversation${turns}`;
     }
     const offered = Boolean(folder?.consentable);
     folderLabel.hidden = !offered;
     if (offered) {
       folderBox.checked = Boolean(folder.consent);
-      folderText.textContent = "share a folder with this model";
+      folderText.textContent = t("share a folder with this model");
     }
     attachedLabel.hidden = !attached;
     if (attached) attachedBox.checked = attached.consent;

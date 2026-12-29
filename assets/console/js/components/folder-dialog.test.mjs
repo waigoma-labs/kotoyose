@@ -64,26 +64,33 @@ test("a folder row is a list row, not a tagged button", async () => {
   assert.equal(await choice, null);
 });
 
-test("the new folder action and current-folder choice share the footer", async () => {
-  const { body, document } = installFakeDom();
+test("a new folder is made in the one shown and opened", async () => {
+  const { body } = installFakeDom();
+  const made = [];
   const choice = openFolderDialog({
     loader,
-    newFolder: (path, reload) => {
-      if (path !== "/work") return null;
-      const action = document.createElement("button");
-      action.textContent = "+ New folder";
-      action.addEventListener("click", () => reload("/work/site"));
-      return action;
+    createFolder: async (path) => {
+      made.push(path);
+      if (made.length === 1) throw new Error("Name not allowed");
+      return { path };
     },
+    canCreate: (path) => path === "/work",
   });
   await flush();
   const dialog = body.querySelector("dialog");
-  const listing = dialog.querySelector("section");
-  const action = button(dialog, "+ New folder");
-  assert.equal(listing.contains(action), false);
-  assert.equal(listing.contains(button(dialog, "Choose this folder")), false);
-  await action.fire("click");
-  assert.equal(action.isConnected, false);
+  const byLabel = (label) => [...dialog.querySelectorAll("button"), ...dialog.querySelectorAll("input")].find((node) => node.getAttribute("aria-label") === label);
+  assert.equal(byLabel("New folder name"), undefined);
+  await byLabel("New folder").fire("click");
+  const field = byLabel("New folder name");
+  field.value = "..";
+  await button(dialog, "Create").fire("click");
+  await flush();
+  assert.match(dialog.textContent, /Name not allowed/);
+  field.value = " site ";
+  await field.fire("keydown", { key: "Enter", preventDefault() {}, stopPropagation() {} });
+  await flush();
+  assert.deepEqual(made, ["/work/..", "/work/site"]);
+  assert.equal(byLabel("New folder"), undefined, "a listing that cannot hold one has no button");
   await button(dialog, "Choose this folder").fire("click");
   assert.equal(await choice, "/work/site");
 });

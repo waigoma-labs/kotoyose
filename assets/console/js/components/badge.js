@@ -1,6 +1,7 @@
 // Status marks: the coloured dot, the chip that pairs it with words, and the one mapping from request status to tone.
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 /** A small coloured dot. `tone` is one of positive, warning, negative, ring-positive, ring-warning (or empty for neutral). */
 export function dot(tone) {
@@ -18,12 +19,12 @@ export function statusChip(badge) {
 
 /** Small inline mark for a turn that ran through the delegation MCP. */
 export function delegatedChip(title) {
-  return el("span", { class: "chip chip-delegated", title }, "Delegated");
+  return el("span", { class: "chip chip-delegated", title }, t("Delegated"));
 }
 
 /** Small inline mark for a turn started automatically when a background agent finished. */
 export function autoChip(title) {
-  return el("span", { class: "chip chip-auto", title }, "Auto");
+  return el("span", { class: "chip chip-auto", title }, t("Auto"));
 }
 
 /** True when a recorded turn ran as a subagent (delegation MCP). */
@@ -37,6 +38,14 @@ export function isWakeTurn(row) {
   const meta = row?.metadata || {};
   return meta.turn_origin === "wake" || row?.turn_origin === "wake";
 }
+
+const STATUS_LABELS = Object.freeze({
+  completed: t("completed"), succeeded: t("succeeded"), failed: t("failed"), error: t("error"), running: t("running"),
+  in_progress: t("running"), pending: t("pending"), cancelled: t("cancelled"), stopped: t("stopped"),
+});
+
+/** The word for a request / turn status. One that is not known shows as it is. */
+export const statusLabel = (status) => STATUS_LABELS[status] ?? status;
 
 /** Dot tone for a request / turn status. */
 export function statusTone(status) {

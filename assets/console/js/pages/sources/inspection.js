@@ -3,33 +3,34 @@
 
 import { el } from "../../core/dom.js";
 import { bytesLabel } from "../../core/format.js";
+import { counted, t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 
 const SETTINGS_LINK = "#/settings/helpers";
 const FOUND = {
-  danger: { tone: "negative", label: "Dangerous" },
-  caution: { tone: "warning", label: "Needs a look" },
+  danger: { tone: "negative", label: t("Dangerous") },
+  caution: { tone: "warning", label: t("Needs a look") },
 };
-const PARTIAL = { tone: "", label: "Not fully checked" };
-const RULES_ONLY = { tone: "", label: "Not checked by AI" };
-const CLEAN = { tone: "positive", label: "No problems found" };
-const NOT_CHECKED = { tone: "", label: "Not checked" };
-const CHECKING = { tone: "", label: "Checking…" };
+const PARTIAL = { tone: "", label: t("Not fully checked") };
+const RULES_ONLY = { tone: "", label: t("Not checked by AI") };
+const CLEAN = { tone: "positive", label: t("No problems found") };
+const NOT_CHECKED = { tone: "", label: t("Not checked") };
+const CHECKING = { tone: "", label: t("Checking…") };
 
 const GAPS = {
-  no_model: "Not read by AI.",
-  truncated: "Too large: AI read only part of it.",
-  no_candidate: "No selected model can read this source. A private or local source is not sent to a connection that may train on it.",
-  budget: "Hourly limit reached.",
-  busy: "Other checks are running. Try again in a moment.",
-  timeout: "The AI model did not answer in time.",
+  no_model: t("Not read by AI."),
+  truncated: t("Too large: AI read only part of it."),
+  no_candidate: t("No selected model can read this source. A private or local source is not sent to a connection that may train on it."),
+  budget: t("Hourly limit reached."),
+  busy: t("Other checks are running. Try again in a moment."),
+  timeout: t("The AI model did not answer in time."),
 };
 /** サーバーが 1 回のリクエストで動かす呼び出しの上限。1 回分ずつ頼み、応答が 100 秒を超えないようにする。 */
 const CALLS_PER_REQUEST = 4;
 const UNREAD_SHOWN = 3;
-const STEP_LABELS = { rest: "Check the rest", large: "Check large files" };
+const STEP_LABELS = { rest: t("Check the rest"), large: t("Check large files") };
 
-const gapText = (code) => (Object.hasOwn(GAPS, code) ? GAPS[code] : "The AI check failed.");
+const gapText = (code) => (Object.hasOwn(GAPS, code) ? GAPS[code] : t("The AI check failed."));
 
 /** The state chip. "No problems found" needs an AI model that read everything; rules alone never earn it. */
 export function inspectionBadge(inspection, { checking = false } = {}) {
@@ -41,21 +42,21 @@ export function inspectionBadge(inspection, { checking = false } = {}) {
 }
 
 function findingItem(finding) {
-  const place = [finding.file, finding.line ? `line ${finding.line}` : null].filter(Boolean).join(", ");
+  const place = [finding.file, finding.line ? t`line ${finding.line}` : null].filter(Boolean).join(", ");
   return el("li", {},
     el("span", { class: finding.risk === "danger" ? "source-finding-danger" : null }, finding.text),
     place ? el("span", { class: "mono small muted source-finding-place" }, place) : null);
 }
 
-const callsText = (calls) => (calls ? ` · ${calls} ${calls === 1 ? "call" : "calls"}` : "");
-const filesText = (count, kind = "") => `${count} ${kind}${count === 1 ? "file" : "files"}`;
+const callsText = (calls) => (calls ? ` · ${counted(calls, "call")}` : "");
+const filesText = (count) => counted(count, "file");
 
 const unreadChars = (file) => file.ranges.reduce((sum, [from, to]) => sum + to - from, 0);
 /** Bytes still to read. Only characters are recorded, so a partly read file is an estimate. */
 const unreadBytes = (file) => (file.chars ? (file.bytes * unreadChars(file)) / file.chars : 0);
 
 function unreadItem(file) {
-  const partly = unreadChars(file) < file.chars ? " · partly read" : "";
+  const partly = unreadChars(file) < file.chars ? t(" · partly read") : "";
   return el("li", {},
     el("span", { class: "mono" }, file.path),
     el("span", { class: "muted" }, `${bytesLabel(file.bytes)}${partly}`));
@@ -74,18 +75,18 @@ function unreadFiles({ unread }, onlyLarge) {
         list.append(...files.slice(UNREAD_SHOWN).map(unreadItem));
         all.remove();
       },
-    }, `Show all ${files.length}`)
+    }, t`Show all ${files.length}`)
     : null;
   return el("details", { class: "source-unread", open: true },
-    el("summary", {}, `${filesText(files.length, onlyLarge ? "large " : "")} not read · ${bytesLabel(bytes)}`),
+    el("summary", {}, t`${onlyLarge ? counted(files.length, "large file") : filesText(files.length)} not read · ${bytesLabel(bytes)}`),
     list, all);
 }
 
 /** What one more press sends: everything that is left, or the next part of it. */
 function stepText(step, model) {
   return step.calls < step.total_calls
-    ? `Sends the next part to ${model} · ${step.calls} of ${step.total_calls} calls`
-    : `Sends ${filesText(step.files)} to ${model}${callsText(step.calls)}`;
+    ? t`Sends the next part to ${model} · ${step.calls} of ${step.total_calls} calls`
+    : t`Sends ${filesText(step.files)} to ${model}${callsText(step.calls)}`;
 }
 
 /**
@@ -113,9 +114,9 @@ export async function runCheck(request, step) {
 function readNodes(inspection, onlyLarge) {
   if (!inspection || inspectionBadge(inspection) === RULES_ONLY) return [];
   const { gap, model, coverage } = inspection;
-  if (!gap) return [el("p", { class: "hint" }, `Read by ${model}. It can miss things: import only from people you trust.`)];
+  if (!gap) return [el("p", { class: "hint" }, t`Read by ${model}. It can miss things: import only from people you trust.`)];
   if (!coverage) return [el("p", { class: "hint" }, gapText(gap))];
-  const read = `Read ${coverage.files - coverage.unread.length} of ${filesText(coverage.files)} with ${model}.`;
+  const read = t`Read ${coverage.files - coverage.unread.length} of ${filesText(coverage.files)} with ${model}.`;
   return [
     el("p", { class: "hint" }, gap === "truncated" ? read : `${gapText(gap)} ${read}`),
     unreadFiles(coverage, onlyLarge),
@@ -137,7 +138,7 @@ export function inspectionDetails(inspection, { checking = false, model = null, 
   const findings = inspection?.findings ?? [];
   if (findings.length) nodes.push(el("ul", { class: "source-finding-list small" }, findings.map(findingItem)));
   if (checking) {
-    nodes.push(el("p", { class: "hint" }, checking.calls > CALLS_PER_REQUEST ? "Reading… up to 3 minutes" : "Reading… up to 90 seconds"));
+    nodes.push(el("p", { class: "hint" }, checking.calls > CALLS_PER_REQUEST ? t("Reading… up to 3 minutes") : t("Reading… up to 90 seconds")));
     return nodes;
   }
   // The large files wait until the others are read.
@@ -145,12 +146,12 @@ export function inspectionDetails(inspection, { checking = false, model = null, 
   nodes.push(...readNodes(inspection, step?.scope === "large"));
   const first = !inspection || inspection.gap === "no_model";
   if (!onCheck || !(first || inspection.gap || repeat)) return nodes;
-  const label = step ? STEP_LABELS[step.scope] : first ? "Check with AI" : "Check again";
+  const label = step ? STEP_LABELS[step.scope] : first ? t("Check with AI") : t("Check again");
   nodes.push(model
     ? el("div", { class: "source-ai-check" },
       el("button", { class: "btn btn-sm", type: "button", "data-source-action": "inspect", onclick: () => onCheck(step) }, label),
-      el("span", { class: "hint" }, step ? stepText(step, model) : `Sends the files to ${model}${callsText(calls)}`))
-    : el("p", { class: "hint" }, el("a", { href: SETTINGS_LINK }, "Choose a model"), " to check with AI"));
+      el("span", { class: "hint" }, step ? stepText(step, model) : t`Sends the files to ${model}${callsText(calls)}`))
+    : el("p", { class: "hint" }, el("a", { href: SETTINGS_LINK }, t("Choose a model")), t(" to check with AI")));
   return nodes;
 }
 

@@ -59,6 +59,8 @@ pub(crate) enum Verdict<T> {
 pub(crate) struct Candidate {
     pub connection: String,
     pub model: String,
+    /// 推論の深さ。無ければモデルの既定。
+    pub effort: Option<String>,
 }
 
 /// 1 回呼び出しの依頼。
@@ -168,6 +170,7 @@ enum CallError {
 struct Prepared {
     name: String,
     model: String,
+    effort: Option<String>,
     connection: Connection,
     resolved_secret: Option<String>,
     /// 出力と入力から伏せる秘密 (選んだ key・Secret store の全値・環境変数の鍵)。
@@ -348,6 +351,7 @@ async fn prepare(
     Ok(Prepared {
         name: name.clone(),
         model: candidate.model.clone(),
+        effort: candidate.effort.clone(),
         connection,
         resolved_secret,
         secrets,
@@ -421,6 +425,7 @@ pub(crate) async fn ping(
     let prepared = Prepared {
         name: name.to_owned(),
         model: model.to_owned(),
+        effort: None,
         connection,
         resolved_secret,
         secrets,
@@ -463,7 +468,7 @@ async fn call_model(
             content: MessageContent::Text(message.to_owned()),
         }],
         cwd: Some(workdir.path().to_string_lossy().into_owned()),
-        reasoning_effort: None,
+        reasoning_effort: prepared.effort.clone(),
         approval: deny_all_approval(),
         timeout_seconds: prepared.timeout.as_secs().max(1),
         fork_from: None,

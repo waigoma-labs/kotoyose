@@ -1,8 +1,10 @@
 import { api } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { newFolderPath } from "../../core/folder-path.js";
+import { t } from "../../core/i18n.js";
 import { recentFoldersOf, redrawKeepingFocus, useFolder } from "./folder-picker.js";
 import {
-  comparable, folderChipLabel, newFolderPath, placeHolding, sameFolder, worktreeChoices, worktreeContainers, worktreeOf,
+  comparable, folderChipLabel, placeHolding, sameFolder, worktreeChoices, worktreeContainers, worktreeOf,
 } from "./selection/folder-model.js";
 import { emptyLine, menuRow, searchField } from "./selection-menu.js";
 import { chipLabels, folderLock } from "./selection/selection-model.js";
@@ -52,8 +54,8 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
   };
   const branches = new Map();
 
-  const search = searchField("Search worktrees");
-  const list = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": "Worktrees" });
+  const search = searchField(t("Search worktrees"));
+  const list = el("div", { class: "chat-menu-list", role: "radiogroup", "aria-label": t("Worktrees") });
 
   function folderRow({ label, detail, path, place, checked = false, onSelect }) {
     const lock = folderLock(selection, catalog, place);
@@ -75,7 +77,7 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
     const repository = folderChipLabel(root);
     if (holder && matches(repository)) {
       rows.push(folderRow({
-        label: repository, detail: "Repository", path: root, place: holder, checked: !worktree,
+        label: repository, detail: t("Repository"), path: root, place: holder, checked: !worktree,
         onSelect: () => {
           if (!worktree) return ui.close();
           // Known to have worktrees, so the chip stays (with the focus) without asking again.
@@ -90,12 +92,12 @@ export function worktreePicker(chat, ui, { recentFolders = new Map(), repositori
       if (!matches(name) && !(branch && matches(branch))) continue;
       const here = Boolean(worktree) && sameFolder(path, worktree.dir);
       rows.push(folderRow({
-        label: name, detail: sameFolder(path, chat.workingWorktree) ? "Agent is working here" : branch, path, place: selection.place, checked: here,
+        label: name, detail: sameFolder(path, chat.workingWorktree) ? t("Agent is working here") : branch, path, place: selection.place, checked: here,
         // The current worktree keeps the folder as it is, which may be a subfolder of it.
         onSelect: () => here ? ui.close() : useFolder(ui, selection.place, path),
       }));
     }
-    list.replaceChildren(...(rows.length ? rows : [emptyLine("No matches")]));
+    list.replaceChildren(...(rows.length ? rows : [emptyLine(t("No matches"))]));
   }
 
   search.input.addEventListener("input", render);

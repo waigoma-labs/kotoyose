@@ -3,6 +3,7 @@ import { canonicalProviderId } from "../../components/provider-names.js";
 
 const SKIPPED_KEY = "kotoyose.start.skipped";
 const NEXT_KEY = "kotoyose.start.next";
+const GOING_KEY = "kotoyose.start.going";
 const DRIVERS = { claude: "claude", codex: "codex" };
 /** The place the guide makes: this machine, not isolated. */
 export const HOST_PLACE = "host";
@@ -13,11 +14,32 @@ const usable = (conn) => conn?.state?.auth === "ok" || conn?.state?.auth === "ex
 /** True on a Host nobody has set up yet: nothing to run a chat with. */
 export const isFresh = (config) => Boolean(config?.connections) && !Object.keys(config.connections).length;
 
+/** True when nothing was ever set up here: the first connection makes a place, so there are no conversations either. */
+export const isUntouched = (config) => isFresh(config) && !Object.keys(config.places ?? {}).length;
+
+/** Where a Host with nothing to run a chat on starts instead of the page asked for; `null` to stay. The guide goes on
+ * until its last step, unless it was skipped or a folder was chosen. */
+export const guideHash = (config, storage = globalThis.localStorage) => {
+  if (guideSkipped(storage)) return null;
+  const unfinished = guideGoing(storage) && !Object.values(config?.places ?? {}).some((place) => place?.cwd);
+  return isFresh(config) || unfinished ? "#/start" : null;
+};
+
+/** The guide was opened on a new Host and neither finished nor skipped, in this browser. */
+function guideGoing(storage = globalThis.localStorage) {
+  try { return storage?.getItem(GOING_KEY) === "1"; } catch { return false; }
+}
+
+export function setGuideGoing(going, storage = globalThis.localStorage) {
+  try { storage?.setItem(GOING_KEY, going ? "1" : "0"); } catch { /* Only the way back to the guide is lost. */ }
+}
+
 export function guideSkipped(storage = globalThis.localStorage) {
   try { return storage?.getItem(SKIPPED_KEY) === "1"; } catch { return false; }
 }
 
 export function skipGuide(storage = globalThis.localStorage) {
+  setGuideGoing(false, storage);
   try { storage?.setItem(SKIPPED_KEY, "1"); } catch { /* It is offered again next time. */ }
 }
 
@@ -38,11 +60,14 @@ export const currentStep = (done) => done.findIndex((value) => !value);
 /** One row per tool: installed ones first, each with the connection on this machine that uses it. */
 export function toolRows(tools, connections) {
   const found = Object.entries(tools ?? {}).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b));
-  return found.map(([provider, { installed, install }]) => {
+  return found.map(([provider, { installed, install, installing, install_error: installError }]) => {
     const own = (connections ?? []).filter((conn) =>
       canonicalProviderId(conn.provider) === provider && conn.on === "local" && conn.kind === "subscription");
     const connection = own.find(usable) ?? own[0] ?? null;
-    return { provider, installed: Boolean(installed), install: install ?? null, connection, ready: usable(connection) };
+    return {
+      provider, installed: Boolean(installed), install: install ?? null, installing: Boolean(installing) && !installed,
+      installError: installed ? null : installError ?? null, connection, ready: usable(connection),
+    };
   }).sort((a, b) => Number(b.installed || Boolean(b.connection)) - Number(a.installed || Boolean(a.connection)));
 }
 

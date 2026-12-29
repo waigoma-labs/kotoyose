@@ -112,7 +112,7 @@ impl ConfigV2 {
         let parsed = ApprovalJudge {
             enabled: raw.enabled.unwrap_or(true),
             max_per_hour,
-            candidates: raw.candidates.unwrap_or_default(),
+            candidates: self.with_efforts(JUDGE_KEY, raw.candidates.unwrap_or_default()),
             parent_window_seconds: match raw.parent_window_seconds {
                 None => JUDGE_DEFAULT_PARENT_WINDOW,
                 Some(n) => u32::try_from(n).unwrap_or(u32::MAX),
@@ -129,6 +129,10 @@ impl ConfigV2 {
             return Ok(());
         };
         value.validate()?;
+        let value = ApprovalJudge {
+            candidates: self.keep_efforts(JUDGE_KEY, &value.candidates),
+            ..value.clone()
+        };
         let yaml = serde_yaml_ng::to_value(value)
             .map_err(|_| invalid("cannot serialize approval judge settings"))?;
         self.settings.insert(JUDGE_KEY.into(), yaml);
@@ -148,6 +152,7 @@ mod tests {
         JudgeCandidate {
             connection: connection.into(),
             model: model.into(),
+            effort: None,
         }
     }
 

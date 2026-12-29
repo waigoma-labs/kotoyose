@@ -82,7 +82,7 @@ impl Tool {
                 "Give a task to an agent and wait for its answer. Name an agent with alias, or compose one with compose."
             }
             Self::StartAgent => {
-                "Give a task to an agent without waiting. The agent belongs to this conversation and keeps running after your turn ends; in a Console conversation you are woken with its result when it finishes; otherwise read it with agent_status. The run limit is the toolset's background.timeout_minutes (60 if unset). Returns a task_id; agent_status reads the state."
+                "Give a task to an agent without waiting. The agent belongs to this conversation and keeps running after your turn ends; in a Console conversation you are woken with its result when it finishes; otherwise read it with agent_status. The run limit is the toolset's background.timeout_minutes, or the Host's limit for one reply if unset. Returns a task_id; agent_status reads the state."
             }
             Self::AgentStatus => {
                 "Read the state and result of an agent started with start_agent, or of an ask_agent result that has a task_id. When earlier_text_omitted is true and the report looks incomplete, call again with full_text: true."
@@ -95,7 +95,7 @@ impl Tool {
                 "Answer one waiting permission request from one of this conversation's agents: allow or deny that single tool call, with a short reason. Only the first answer counts. An allow is refused when the team limit or the request does not permit one; deny always works. Deny only when you know it is wrong; if you are not sure, leave it unanswered and the user is asked when the window ends."
             }
             Self::StartCommand => {
-                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c, with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped. On Linux, processes that left the group (for example with timeout or setsid) are stopped too (on a Linux Child, from Child app 2.6.3); one started with a cleared environment (such as with env -i) can survive unless the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
+                "Run a shell command in the background and return a command_id at once, without waiting. Use this instead of your own run_in_background for builds, tests and other long commands: the command keeps running after your turn ends and your turn does not stay open. It runs with sh -c (PowerShell when this machine runs Windows), with no stdin and no terminal, in the conversation's working folder (cwd, if given, must be inside it), and stdout and stderr are merged into one output. On a Child machine it runs there: with PowerShell on Windows (sh -c elsewhere) and without a sandbox. It needs the same approval as a shell command. When the command ends, its process group is stopped. On Linux, processes that left the group (for example with timeout or setsid) are stopped too (on a Linux Child, from Child app 2.6.3); one started with a cleared environment (such as with env -i) can survive unless the command runs in a sandbox, which it does unless this conversation has full access. The command is stopped when the run limit passes (timeout_minutes, 60 if unset, at most 1440), when you cancel it, or when Kotoyose restarts. When it ends, this conversation is woken with its status and the end of its output (the output is left out for a connection whose data policy restricts it), unless you already read the result with command_status or cancelled it. Read the state and the end of the output with command_status."
             }
             Self::CommandStatus => {
                 "Read the state of a command started with start_command: status (running, exited, killed, timeout or lost), exit_code, the end of the output (output_tail) and its total size. Without command_id, list this conversation's commands. Commands are kept for 24 hours after they end."
@@ -152,7 +152,7 @@ impl Tool {
             Self::StartCommand => json!({
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "The shell command line, run with sh -c (PowerShell on a Windows Child)."},
+                    "command": {"type": "string", "description": "The shell command line, run with sh -c (PowerShell on Windows)."},
                     "cwd": {"type": "string", "description": "A folder inside the working folder (relative to it, or absolute). Defaults to the working folder."},
                     "label": {"type": "string", "description": "A short name to recognise the command by (at most 80 characters)."},
                     "timeout_minutes": {"type": "integer", "description": "Stop the command after this many minutes. Defaults to 60; at most 1440."},
@@ -641,6 +641,7 @@ mod tests {
             candidates: vec![kotoyose_domain::JudgeCandidate {
                 connection: "c".into(),
                 model: "m".into(),
+                effort: None,
             }],
             parent_window_seconds: window,
         };

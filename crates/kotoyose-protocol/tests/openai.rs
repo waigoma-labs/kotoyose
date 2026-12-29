@@ -140,6 +140,7 @@ fn projects_every_turn_event_into_sse() {
             questions: None,
             command: None,
             review: Vec::new(),
+            once: false,
         },
         TurnEvent::SubagentProgress {
             mode: None,
@@ -459,6 +460,7 @@ fn question_requests_carry_questions_and_answer_options() {
         }]),
         command: None,
         review: Vec::new(),
+        once: false,
     };
     let sse = turn_event_to_sse("chatcmpl-1", 1_700_000_000, "m", &event).unwrap();
     let body = data_json(&sse);
@@ -476,8 +478,10 @@ fn question_requests_carry_questions_and_answer_options() {
         questions: None,
         command: None,
         review: Vec::new(),
+        once: false,
     };
     let plain = data_json(&turn_event_to_sse("c", 1, "m", &plain).unwrap());
     assert!(plain.get("questions").is_none());
     assert_eq!(plain["options"], json!(["allow_once", "reject_once"]));
+    assert!(plain.get("once").is_none());
 }

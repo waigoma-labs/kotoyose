@@ -1,5 +1,7 @@
 // DOM-free history classification and display names for the chat sidebar.
 
+import { t } from "../../core/i18n.js";
+
 export const HISTORY_KIND = Object.freeze({ MINE: "mine", AUTO: "auto", ALL: "all" });
 export const CONSOLE_OWNER = "admin";
 
@@ -62,7 +64,7 @@ export function sourceBadge(item) {
   if (source === HISTORY_SOURCE.KOTOYOSE || source === OTHER_IMPORT) return null;
   const label = SOURCE_LABELS[source];
   const { child } = importOrigin(item);
-  return { label, title: child ? `${label} · from ${child}` : label };
+  return { label, title: child ? t`${label} · from ${child}` : label };
 }
 
 // kind (Mine / Automated / All) and source combine with AND.
@@ -113,7 +115,7 @@ export function displayTitle(item, rules, { formatTime = defaultFormatTime } = {
 
 // Shown only while part of the matching list is still on the server.
 export function historyRangeText({ loaded, total }) {
-  return loaded < total ? `${loaded} of ${total}` : "";
+  return loaded < total ? t`${loaded} of ${total}` : "";
 }
 
 const MINUTE = 60_000;
@@ -125,7 +127,7 @@ export function shortAge(iso, now = Date.now()) {
   const then = new Date(iso).getTime();
   if (!iso || Number.isNaN(then)) return "";
   const age = Math.max(0, now - then);
-  if (age < MINUTE) return "now";
+  if (age < MINUTE) return t("now");
   if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
   if (age < DAY) return `${Math.floor(age / HOUR)}h`;
   if (age < 30 * DAY) return `${Math.floor(age / DAY)}d`;

@@ -260,6 +260,7 @@ async fn admin_auth_basic_cookie_and_csrf() {
     let payload = body_json(authed).await;
     assert_eq!(payload["user"], USER);
     assert!(payload["expires_at"].is_null());
+    assert_eq!(payload["sandbox"], !cfg!(windows));
 
     let csrf = send(
         &app,
@@ -1705,7 +1706,7 @@ async fn the_console_opens_with_a_few_compressed_files() {
     assert!(!html.contains("js/main.js"), "{html}");
 
     let mut opening = 0;
-    for path in ["js/bundle/app.js", "bundle.css"] {
+    for path in ["js/bundle/app.js", "bundle.css", "js/lang/ja.js"] {
         let plain = send(&app, get(format!("{base}/{path}"), "br;q=0")).await;
         assert!(!plain.headers().contains_key("content-encoding"));
         let plain = body_bytes(plain).await.len();

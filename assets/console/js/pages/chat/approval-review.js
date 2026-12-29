@@ -3,14 +3,15 @@
 // 行は「判断役・親の意見」であって Kotoyose の判定ではない。許す・断るを決めるのは利用者のまま。
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
-const STAGE_LABELS = Object.freeze({ judge: "Judge", parent: "Parent" });
+const STAGE_LABELS = Object.freeze({ judge: t("Judge"), parent: t("Parent") });
 const OUTCOME_FALLBACKS = Object.freeze({
-  unsure: "unsure",
-  not_applied: "answer not applied",
-  unavailable: "unavailable",
-  not_asked: "not asked",
-  no_answer: "no answer",
+  unsure: t("unsure"),
+  not_applied: t("answer not applied"),
+  unavailable: t("unavailable"),
+  not_asked: t("not asked"),
+  no_answer: t("no answer"),
 });
 const MAX_NOTES = 4;
 const MAX_TEXT_CHARS = 300;
@@ -26,7 +27,7 @@ export function reviewLines(review) {
     const raw = typeof note.text === "string" ? note.text.trim() : "";
     const chars = Array.from(raw);
     const text = chars.length > MAX_TEXT_CHARS ? `${chars.slice(0, MAX_TEXT_CHARS).join("")}…` : raw;
-    lines.push({ stage: note.stage, label, outcome, text: text || OUTCOME_FALLBACKS[outcome] || "no detail" });
+    lines.push({ stage: note.stage, label, outcome, text: text || OUTCOME_FALLBACKS[outcome] || t("no detail") });
     if (lines.length >= MAX_NOTES) break;
   }
   return lines;
@@ -39,7 +40,7 @@ export function buildReviewNotes(review) {
   return el("div", { class: "chat-approval-reviews" }, lines.map((line) => el("p", {
     class: `hint chat-approval-review is-${line.outcome}`,
     title: line.stage === "judge"
-      ? "An opinion from the approval judge model. It did not decide this."
-      : "The parent agent's answer. It did not decide this.",
+      ? t("An opinion from the approval judge model. It did not decide this.")
+      : t("The parent agent's answer. It did not decide this."),
   }, `${line.label}: ${line.text}`)));
 }

@@ -1,8 +1,7 @@
-mod process;
-
 use super::*;
 use kotoyose_runtime::login::{
-    LoginFlowKind, LoginSpec, extract_allowed_url, extract_user_code, login_spec, strip_ansi,
+    LoginFlowKind, LoginProcess, LoginSpec, extract_allowed_url, extract_user_code, login_spec,
+    strip_ansi,
 };
 
 pub(crate) fn declaration_spec(id: &str) -> Option<LoginSpec> {
@@ -27,7 +26,7 @@ pub(crate) fn local_command(home: &Path, id: &str, spec: &LoginSpec) -> Result<V
         }
         let binary = entry.cli_path(home);
         #[cfg(windows)]
-        return Ok(windows::windows_cli_command(&binary));
+        return Ok(cli_binary::windows_command(&binary));
         #[cfg(not(windows))]
         return Ok(vec![binary.to_string_lossy().into_owned()]);
     }
@@ -169,7 +168,7 @@ where
             )
         })
         .collect::<Vec<_>>();
-    let mut process = process::Process::spawn(command, spec, &env)?;
+    let mut process = LoginProcess::spawn(command, spec, &env)?;
     let work = async {
         let initial_deadline = tokio::time::sleep(Duration::from_secs(20));
         tokio::pin!(initial_deadline);

@@ -54,6 +54,41 @@ fn an_unused_window_that_always_ends_in_five_hours_is_not_running() {
 }
 
 #[test]
+fn a_window_that_shows_up_late_is_read_again_and_not_started_twice() {
+    let sent = at(NOW);
+    let mut status = Status {
+        sent_at: Some(sent),
+        ..Status::default()
+    };
+    let idle = |visible| Reading::Idle { visible };
+    // 送った直後は、まだ出ていないだけかもしれない。
+    for visible in [true, false] {
+        let soon = sent + Duration::seconds(5);
+        assert_eq!(conclude(&mut status, idle(visible), soon), soon + RECHECK);
+        assert_eq!(status.problem, None);
+    }
+    let resets = sent + WINDOW - Duration::minutes(4);
+    let after = conclude(&mut status, Reading::Running(resets), sent + RECHECK);
+    assert_eq!(after, resets + MARGIN);
+    assert_eq!(status.resets_at, Some(resets));
+    // 枠が切れたら、また送れる。
+    assert!(!sent_within(&status, RESEND, after));
+
+    // 待っても出なければ、枠の無い契約。読めない接続は、送ってから 5 時間後。
+    let late = sent + SETTLE;
+    assert!(sent_within(&status, RESEND, late));
+    assert_eq!(
+        conclude(&mut status, idle(false), late),
+        sent + WINDOW + MARGIN
+    );
+    assert_eq!(
+        conclude(&mut status, idle(true), late),
+        late + Duration::days(1)
+    );
+    assert_eq!(status.problem, Some("no_window"));
+}
+
+#[test]
 fn a_used_up_week_stops_sending_but_one_model_does_not() {
     assert_eq!(
         reading(vec![window("7d", 100.0, WEEK)]),

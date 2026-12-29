@@ -56,6 +56,12 @@ export function menuGroup(title, rows, { sub = false, radio = false } = {}) {
     el("div", { class: "chat-menu-items", role: radio ? "radiogroup" : null, "aria-labelledby": id }, items));
 }
 
+/** The last lines of a popup: a way to add what is missing from the list (`href` leaves the chat, `onSelect` stays). */
+export function menuFooter({ label, href, onSelect }) {
+  return href ? el("a", { class: "chat-menu-footer", href, "data-menu-item": "", onclick: onSelect }, label)
+    : el("button", { type: "button", class: "chat-menu-footer", "data-menu-item": "", onclick: onSelect }, label);
+}
+
 export const emptyLine = (text) => el("p", { class: "chat-menu-empty" }, text);
 
 /** Whether `node` or an ancestor below `pane` is hidden. */

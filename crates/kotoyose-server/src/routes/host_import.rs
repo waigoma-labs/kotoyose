@@ -586,6 +586,9 @@ pub async fn run(
             ]
             .map(|relative| home.join(relative)),
         );
+        if cfg!(windows) {
+            roots.extend(kotoyose_runtime::home::state_dir());
+        }
     }
     let path = tokio::fs::canonicalize(&body.path)
         .await

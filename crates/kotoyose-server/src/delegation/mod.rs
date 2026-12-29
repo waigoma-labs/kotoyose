@@ -39,7 +39,7 @@ use self::{
     grants::Scope,
     locks::{LockGuard, LockKey, Locks},
     mirror::Mirror,
-    target::{Resolved, background_of, named_names, resolve},
+    target::{Resolved, child_timeout_seconds, named_names, resolve},
     tasks::{Book, Mode, Task},
 };
 use crate::{
@@ -467,7 +467,8 @@ impl Delegation {
             let config = state.config.read().await;
             let resolved = resolve(&config, caller, &call)?;
             let default = (mode == Mode::Async)
-                .then(|| u64::from(background_of(&config, caller).timeout_minutes) * 60);
+                .then(|| child_timeout_seconds(&config, caller))
+                .flatten();
             (resolved, default)
         };
         let worktree = match call.workspace {

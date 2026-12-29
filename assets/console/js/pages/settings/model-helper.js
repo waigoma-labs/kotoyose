@@ -2,14 +2,15 @@
 // is picked) and opens to what is sent, what it costs and its settings. Every change is saved at once.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { field, textInput } from "../../components/form.js";
 import { factList, fold, howItWorks, loadRow, openButton, settingRow, switchControl } from "../../components/setting-row.js";
-import { modelLabel } from "../../components/model-label.js";
+import { effortLabel, modelLabel } from "../../components/model-label.js";
 import { candidateRow, leftOutDetails, loadModelCatalog } from "./model-candidates.js";
 
 export function activityText({ calls = 0, successes = 0, last_error: lastError = null } = {}) {
-  if (!calls) return "Not used yet";
-  return `${calls} ${calls === 1 ? "call" : "calls"}, ${successes} worked${lastError ? ` · Last problem: ${lastError}` : ""}`;
+  if (!calls) return t("Not used yet");
+  return t`${calls} ${calls === 1 ? "call" : "calls"}, ${successes} worked${lastError ? t` · Last problem: ${lastError}` : ""}`;
 }
 
 /** Whole numbers only: null for anything else. */
@@ -18,10 +19,10 @@ export const wholeNumber = (raw) => (/^\d+$/.test(raw.trim()) ? Number(raw.trim(
 /** `max_per_hour`, which every helper has. */
 export const hourlyLimit = {
   key: "max_per_hour",
-  label: "Calls per hour",
+  label: t("Calls per hour"),
   hint: ({ min, max }) => `${min}–${max}`,
   isValid: (value, { min, max }) => value >= min && value <= max,
-  error: ({ min, max }) => `Calls per hour: enter a whole number from ${min} to ${max}.`,
+  error: ({ min, max }) => t`Calls per hour: enter a whole number from ${min} to ${max}.`,
 };
 
 /**
@@ -57,7 +58,7 @@ function mountHelper(row, copy, initial, catalog) {
 
   const rowsBox = el("div", { class: "model-candidates" });
   const models = [];
-  const add = el("button", { class: "btn btn-sm", type: "button", onclick: () => addModel({ connection: canRun[0]?.name ?? "", model: "" }).focus() }, "+ Backup");
+  const add = el("button", { class: "btn btn-sm", type: "button", onclick: () => addModel({ connection: canRun[0]?.name ?? "", model: "" }).focus() }, t("+ Backup"));
   const activity = el("p", { class: "small muted" });
   const numbers = (copy.numbers ?? [hourlyLimit]).map((option) => {
     const input = textInput(String(data[option.key]), { "aria-label": option.label, inputmode: "numeric", autocomplete: "off" });
@@ -126,9 +127,11 @@ function mountHelper(row, copy, initial, catalog) {
         if (!values) break;
         data = { ...data, ...await copy.save({
           enabled: wanted, ...values, ...sent,
-          candidates: models.filter(isChosen).map((item) => ({ connection: item.select.value, model: item.model.value.trim() })),
+          candidates: models.filter(isChosen).map((item) => ({
+            connection: item.select.value, model: item.model.value.trim(), ...(item.effort.value ? { effort: item.effort.value } : {}),
+          })),
         }) };
-        if (!again) row.setNote("Saved.");
+        if (!again) row.setNote(t("Saved."));
       } while (again);
     } catch (error) {
       // The server's message is shown as is, and the row shows what the server still has.
@@ -159,7 +162,7 @@ function mountHelper(row, copy, initial, catalog) {
   const needsModel = el("button", { class: "setting-needs", type: "button", onclick: () => {
     setOpen(true);
     models[0].focus();
-  } }, "Needs a model");
+  } }, t("Needs a model"));
 
   const nameOf = (model) => {
     const entry = catalog?.models?.find((item) => item.model === model);
@@ -171,26 +174,26 @@ function mountHelper(row, copy, initial, catalog) {
     const [first] = data.candidates ?? [];
     control.setChecked(data.enabled === true);
     if (!data.enabled) row.setDescription(copy.description);
-    else if (first) row.setDescription(`${nameOf(first.model)} · ${copy.summary ?? copy.cost}`);
+    else if (first) row.setDescription(`${[nameOf(first.model), effortLabel(first.effort)].filter(Boolean).join(" ")} · ${copy.summary ?? copy.cost}`);
     else row.setDescription(needsModel, " · ", copy.description);
     activity.textContent = activityText(data.counters);
-    limits.setValue(`${data.max_per_hour} per hour`);
+    limits.setValue(t`${data.max_per_hour} per hour`);
   }
 
   for (const candidate of data.candidates ?? []) addModel(candidate);
   if (!models.length) addModel({ connection: canRun[0]?.name ?? "", model: "" });
-  const limits = fold("Limits", null,
+  const limits = fold(t("Limits"), null,
     el("div", { class: "form-numbers" }, numbers.map(({ label, input, hint, bounds: range }) => field(label, input, {
       hint: el("span", { class: "hint" }, hint(range)),
     }))),
     activity);
   row.setPanel(
     factList([
-      { name: "Model", control: true, value: [rowsBox, canRun.length ? add : el("p", { class: "setting-row-description" }, "No connection on this computer can do this yet. ",
-        el("a", { href: "#/providers" }, "Connect Claude Code or an API key"), ".")] },
+      { name: t("Model"), control: true, value: [rowsBox, canRun.length ? add : el("p", { class: "setting-row-description" }, t("No connection on this computer can do this yet. "),
+        el("a", { href: "#/providers" }, t("Connect Claude Code or an API key")), t("."))] },
       ...(extra?.facts ?? []),
-      { name: "Sends", value: copy.sends },
-      { name: "Cost", value: copy.cost },
+      { name: t("Sends"), value: copy.sends },
+      { name: t("Cost"), value: copy.cost },
     ]),
     copy.caution ? el("p", { class: "setting-caution" }, copy.caution) : null,
     el("div", { class: "setting-folds" }, extra?.node, limits, howItWorks(copy.explain, leftOutDetails(connections))));

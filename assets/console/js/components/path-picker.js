@@ -1,10 +1,12 @@
 import { api } from "../core/api.js";
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 import { folderBrowser } from "./folder-browser.js";
 import { folderDialogButton } from "./folder-dialog.js";
 
 const browseServer = (path) => api.browse(path);
-const recoverServer = { label: "Go to home folder", path: "~" };
+const createOnServer = (path) => api.createFolder(path);
+const recoverServer = { label: t("Go to home folder"), path: "~" };
 
 /**
  * Wrap a path input with a Browse button. The explicit initialPath overrides the typed value.
@@ -15,13 +17,14 @@ const recoverServer = { label: "Go to home folder", path: "~" };
  */
 export function pathPicker(input, {
   directories = false, loader = browseServer, recover = recoverServer,
-  title, where = title === undefined && loader === browseServer ? "on this machine" : null,
-  browseWhere = "server paths", ...options
+  title, where = title === undefined && loader === browseServer ? t("on this machine") : null,
+  browseWhere = t("server paths"), startLabel = loader === browseServer ? t("Home folder") : undefined,
+  createFolder = directories && loader === browseServer ? createOnServer : null, ...options
 } = {}) {
   const label = input.getAttribute("aria-label");
   return folderDialogButton(input, {
-    ...options, directories, loader, recover, title, where,
-    accessibleLabel: label ? `Browse ${browseWhere} for ${label}` : null,
+    ...options, directories, loader, recover, title, where, startLabel, createFolder,
+    accessibleLabel: label ? t`Browse ${browseWhere} for ${label}` : null,
   }).node;
 }
 
@@ -31,12 +34,14 @@ export function pathPicker(input, {
  * @throws {TypeError} If onChoose is missing or is not a function.
  */
 export function placePathPicker({
-  onChoose, buttonLabel = "Browse…", browseWhere = "server paths", title = "Server file browser",
-  loader = browseServer, recover = recoverServer, chooseLabel = "Choose this folder", ...options
+  onChoose, buttonLabel = t("Browse…"), browseWhere = t("server paths"), title = t("Server file browser"),
+  loader = browseServer, recover = recoverServer, chooseLabel = t("Choose this folder"),
+  startLabel = loader === browseServer ? t("Home folder") : undefined,
+  createFolder = loader === browseServer ? createOnServer : null, ...options
 } = {}) {
   if (typeof onChoose !== "function") throw new TypeError("placePathPicker requires onChoose to be a function");
   const browse = el("button", {
-    class: "btn btn-sm", type: "button", "aria-expanded": "false", "aria-label": `Browse folders on ${browseWhere}`,
+    class: "btn btn-sm", type: "button", "aria-expanded": "false", "aria-label": t`Browse folders on ${browseWhere}`,
   }, buttonLabel);
   let browser;
   function close() {
@@ -50,7 +55,7 @@ export function placePathPicker({
       close();
       return;
     }
-    browser = folderBrowser({ ...options, loader, recover, chooseLabel, onChoose, directories: true });
+    browser = folderBrowser({ ...options, loader, recover, chooseLabel, startLabel, createFolder, onChoose, directories: true });
     browser.node.setAttribute("aria-label", title);
     browser.node.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || event.isComposing) return;

@@ -1,5 +1,7 @@
 // Display helpers. Times are shown in the browser's local zone, as "MM/DD HH:MM".
 
+import { t } from "./i18n.js";
+
 const pad = (n) => String(n).padStart(2, "0");
 
 export function timeLabel(iso) {
@@ -15,12 +17,12 @@ export function count(value) {
 
 export function placeGateMessage(places) {
   const options = places.some((place) => place.startsWith("child:")) ? [...places, "child"] : places;
-  return `Hidden by client places. Allow ${options.join(" or ")}.`;
+  return t`Hidden by client places. Allow ${options.join(t(" or "))}.`;
 }
 
 export function bytesLabel(bytes) {
   if (bytes === null || bytes === undefined) return "—";
-  if (bytes === "disabled") return "disabled";
+  if (bytes === "disabled") return t("disabled");
   const num = Number(bytes);
   if (!Number.isFinite(num) || num < 0) return String(bytes);
   if (num >= 1024 ** 3) return `${(num / 1024 ** 3).toFixed(num % 1024 ** 3 === 0 ? 0 : 1)} GiB`;
@@ -81,7 +83,7 @@ export function authTone(auth) {
   return "";
 }
 
-const CHECKING = "Checking…";
+const CHECKING = t("Checking…");
 
 /** Being checked in the background with no earlier auth status to show. */
 export function isCheckingUnknown(state) {
@@ -100,23 +102,23 @@ export function withCheckingDetail(badge, state) {
 /** Human-readable auth state summary ("expires in N days", "expired", "logged out", "login required", "unknown"). */
 export function authLabel(state) {
   const auth = state && state.auth ? state.auth : "unknown";
-  if (auth === "expired") return "expired";
-  if (auth === "logged_out") return "logged out";
-  if (auth === "login_required") return "login required";
-  if (auth === "unknown") return "unknown";
+  if (auth === "expired") return t("expired");
+  if (auth === "logged_out") return t("logged out");
+  if (auth === "login_required") return t("login required");
+  if (auth === "unknown") return t("unknown");
   if (state && state.expires_at) {
     const diffMs = new Date(state.expires_at).getTime() - Date.now();
     if (Number.isFinite(diffMs)) {
-      if (diffMs <= 0) return "expired";
+      if (diffMs <= 0) return t("expired");
       const hours = Math.floor(diffMs / 3600000);
       if (hours >= 24) {
         const days = Math.ceil(diffMs / 86400000);
-        return `expires in ${days} ${days === 1 ? "day" : "days"}`;
+        return t`expires in ${days} ${days === 1 ? "day" : "days"}`;
       }
-      return `expires in ${Math.max(1, hours)}h`;
+      return t`expires in ${Math.max(1, hours)}h`;
     }
   }
-  return auth === "expiring" ? "expiring soon" : "ok";
+  return auth === "expiring" ? t("expiring soon") : t("ok");
 }
 
 /** Relative reset label ("3h 10m") falling back to formatted timestamp. */
@@ -151,7 +153,7 @@ export function tightestWindowIndex(quota) {
 
 export function trainingRiskLabel(policy) {
   return {
-    trains: "Trains on input",
-    unknown: "Unknown — treated as training",
+    trains: t("Trains on input"),
+    unknown: t("Unknown — treated as training"),
   }[policy] || "";
 }

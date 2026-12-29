@@ -63,7 +63,7 @@ fn build_id() -> String {
 }
 
 /// Windows の実行ファイルに、エクスプローラーやタスクバーで見えるアイコンと製品名を埋め込む。
-/// アイコンは `src/mark.rs` が描いたもの (`the_committed_icon_is_current` が食い違いを検出する)。
+/// アイコンは `crates/kotoyose-tray/src/mark.rs` が描いたもの (`the_committed_icon_is_current` が食い違いを検出する)。
 fn embed_windows_icon() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

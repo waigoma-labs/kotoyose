@@ -1,3 +1,4 @@
+import { t } from "../../core/i18n.js";
 import { keepsUnsaved } from "../../core/unsaved.js";
 import { attachmentRoute } from "./file-attachment-model.js";
 
@@ -9,7 +10,7 @@ function readAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onerror = () => reject(new Error(t`Could not read ${file.name}`));
     reader.readAsDataURL(file);
   });
 }
@@ -19,7 +20,7 @@ function readAsText(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+    reader.onerror = () => reject(new Error(t`Could not read ${file.name}`));
     reader.readAsText(file);
   });
 }

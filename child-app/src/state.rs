@@ -677,18 +677,7 @@ impl Policy {
                         .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte)),
                 messages::MCP_NAME_INVALID
             );
-            ensure!(
-                spec["command"].as_str().is_some_and(|s| !s.is_empty())
-                    && spec["args"]
-                        .as_array()
-                        .is_some_and(|args| args.iter().all(Value::is_string))
-                    && (spec["description"].is_null() || spec["description"].is_string())
-                    && (spec["env"].is_null()
-                        || spec["env"]
-                            .as_object()
-                            .is_some_and(|env| env.values().all(Value::is_string))),
-                "invalid policy MCP entry"
-            );
+            ensure!(crate::mcp_entry::readable(spec), "invalid policy MCP entry");
         }
         let max_connections = crate::policy::MAX_LOCAL_LLM_CONNECTIONS;
         ensure!(
@@ -723,47 +712,6 @@ pub async fn available_adapters(
     home: &Path,
 ) -> Result<Vec<String>, crate::components::AvailabilityError> {
     crate::components::available(home).await
-}
-
-pub fn path_executable(name: &str) -> Option<PathBuf> {
-    env::split_paths(&env::var_os("PATH")?)
-        .filter(|path| !path.as_os_str().is_empty())
-        .filter(|path| {
-            !cfg!(windows)
-                || !path.components().any(|part| {
-                    part.as_os_str()
-                        .to_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("WindowsApps"))
-                })
-        })
-        .flat_map(|path| {
-            let binary = path.join(name);
-            #[cfg(windows)]
-            if binary.extension().is_none() {
-                return vec![
-                    binary.with_extension("exe"),
-                    binary.with_extension("cmd"),
-                    binary.with_extension("bat"),
-                    binary,
-                ];
-            }
-            vec![binary]
-        })
-        .find(|path| executable(path))
-        .and_then(|path| std::path::absolute(path).ok())
-}
-
-fn executable(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(windows)]
-    metadata.is_file()
 }
 
 #[cfg(test)]

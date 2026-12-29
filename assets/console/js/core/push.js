@@ -3,6 +3,7 @@
 
 import { api as hostApi } from "./api.js";
 import { hasDesktopIpc } from "./desktop-bridge.js";
+import { t } from "./i18n.js";
 import { registerServiceWorker } from "./service-worker.js";
 
 /** The id of this browser's registration while push is on (localStorage, so every tab sees it). */
@@ -78,7 +79,7 @@ export function createPushClient({ env = globalThis, api = hostApi, signOutTimeo
   }
 
   async function subscribe() {
-    if (!await registerServiceWorker(env)) throw new Error("The notification service could not be installed.");
+    if (!await registerServiceWorker(env)) throw new Error(t("The notification service could not be installed."));
     const registration = await env.navigator.serviceWorker.ready;
     const { public_key: key } = await api.webPushKey();
     let current = await registration.pushManager.getSubscription();

@@ -15,7 +15,10 @@ fn validate_background(background: &BackgroundSettings) -> Result<(), DomainErro
     {
         return Err(invalid("background.auto_wake: must be between 0 and 200"));
     }
-    if !(1..=1440).contains(&background.timeout_minutes) {
+    if background
+        .timeout_minutes
+        .is_some_and(|minutes| !(1..=1440).contains(&minutes))
+    {
         return Err(invalid(
             "background.timeout_minutes: must be between 1 and 1440",
         ));

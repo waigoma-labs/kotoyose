@@ -798,7 +798,7 @@ test('MCP servers list local entries and host offers beside one editor', async (
   assert.deepEqual(mcpNames(ui), ['alpha', 'beta', 'search']);
   assert.equal(mcpEntries(ui)[0].getAttribute('aria-current'), 'true');
   assert.deepEqual(mcpEditor(ui).all('div').filter((node) => node.className === 'prop-label').map(({ textContent }) => textContent),
-    ['Name', 'Description', 'Command', 'Arguments', 'Environment']);
+    ['Name', 'Description', 'Connect by', 'Command', 'Arguments', 'Environment']);
   assert.equal(ui.visible('host-mcp-offers'), false);
   await mcpEntries(ui)[1].fire('click');
   assert.equal(mcpEditor(ui).all('input')[0].value, 'beta');
@@ -853,6 +853,42 @@ test('New MCP server adds an entry and selects it under the name typed', async (
   assert.equal(mcpEntries(ui)[0].getAttribute('aria-current'), 'true');
   command.value = 'npx';
   assert.equal(ui.elements.get('policy-unsaved').hidden, false);
+});
+
+test('an HTTP MCP is saved with its URL and headers, and a command keeps the stored shape', async () => {
+  const policy = { ...emptyPolicy, workspace_roots: ['/work'], mcp: { local: { command: 'node', args: ['a'], env: {} } } };
+  const ui = await mcpFixture({ policy });
+  ui.elements.get('add-mcp').onclick();
+  const press = (label) => mcpEditor(ui).all('button').find((node) => node.textContent === label).fire('click');
+  const labels = () => mcpEditor(ui).all('div').filter((node) => node.className === 'prop-label').map(({ textContent }) => textContent);
+  await press('HTTP');
+  assert.deepEqual(labels(), ['Name', 'Description', 'Connect by', 'URL', 'Headers']);
+  await press('Add header');
+  const inputs = mcpEditor(ui).all('input');
+  ['ue', '', ' http://localhost:8000/mcp ', 'Authorization', 'Bearer x'].forEach((value, index) => { inputs[index].value = value; });
+  assert.equal(inputs[4].getAttribute('type'), 'password');
+  await ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+  await flush();
+  assert.deepEqual(JSON.parse(ui.policyBodies[0]).policy.mcp, {
+    local: { command: 'node', args: ['a'], env: {}, description: null },
+    ue: { type: 'http', url: 'http://localhost:8000/mcp', description: null, headers: { Authorization: 'Bearer x' } },
+  });
+});
+
+test('a URL typed as a command offers Use HTTP, which moves it to the URL', async () => {
+  const policy = { ...emptyPolicy, workspace_roots: ['/work'], mcp: {
+    ue: { command: 'http://localhost:8000/mcp', args: [], env: {}, description: null },
+    saved: { type: 'http', url: 'http://localhost:9000/mcp', headers: {}, description: null, command: 'http://localhost:9000/mcp', args: [] },
+  } };
+  const ui = await mcpFixture({ policy });
+  assert.match(mcpEditor(ui).textContent, /This is a URL, not a command\./);
+  await mcpEditor(ui).all('button').find((node) => node.textContent === 'Use HTTP').fire('click');
+  assert.equal(ui.elements.get('policy-unsaved').hidden, false);
+  await ui.elements.get('policy-form').onsubmit({ preventDefault() {} });
+  await flush();
+  const { mcp } = JSON.parse(ui.policyBodies[0]).policy;
+  assert.deepEqual(mcp.ue, { type: 'http', url: 'http://localhost:8000/mcp', description: null, headers: {} });
+  assert.deepEqual(mcp.saved, { type: 'http', url: 'http://localhost:9000/mcp', description: null, headers: {} });
 });
 
 test('Remove one of three, edit another, add one, and Save keeps every remaining entry', async () => {
@@ -1438,24 +1474,54 @@ test('authorization code can be retried and login can be cancelled', async () =>
   assert.equal(ui.timeouts.length, 0);
 });
 
+/** What the installer says: name -> { en, ja }. */
+function installerTexts() {
+  const source = readFileSync(new URL('../child-app/installer/strings.nsh', import.meta.url), 'utf8');
+  return new Map(Array.from(source.matchAll(/^!insertmacro Text (\w+) "(.*)" \\\n    "(.*)"$/gm),
+    ([, name, en, ja]) => [name, { en, ja }]));
+}
+
+test('the installer has every text in English and Japanese, with the same values in both', () => {
+  const installer = readFileSync(new URL('../child-app/installer/setup.nsi', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../child-app/installer/strings.nsh', import.meta.url), 'utf8');
+  const texts = installerTexts();
+  assert.equal(texts.size, source.match(/^!insertmacro Text /gm).length, 'each entry has the expected shape');
+  const used = new Set(Array.from(installer.matchAll(/\$\(([A-Z][A-Z0-9_]*)\)/g), ([, name]) => name));
+  assert.deepEqual([...texts.keys()].sort(), [...used].sort());
+  const values = (text) => [...new Set(text.match(/\$(?:\{\w+\}|\w+)/g))].sort();
+  for (const [name, { en, ja }] of texts) {
+    assert.match(ja, /[\u3040-\u30ff\u4e00-\u9fff]/, `${name} is in Japanese`);
+    // The path is an addition where English says "the child state folder".
+    if (name !== 'CHILD_UNKNOWN') assert.deepEqual(values(ja), values(en), name);
+  }
+  // Text shown by a command is taken from the table, never written in the script.
+  assert.doesNotMatch(installer, /MessageBox \S+ "[^$]|DetailPrint "[^$]/);
+});
+
 test('the installer defaults to the base runtime and sign-in, with an optional finish-page launch', () => {
   const installer = readFileSync(new URL('../child-app/installer/setup.nsi', import.meta.url), 'utf8');
+  const texts = installerTexts();
   assert.match(installer, /^!insertmacro MUI_LANGUAGE "English"$/m);
   assert.match(installer, /^InstallDir "\$\{PRODUCT_ROOT\}"$/m);
   assert.match(installer, /^!define PRODUCT_ROOT "\$LOCALAPPDATA\\Programs\\\$\{PRODUCT\}"$/m);
   assert.match(installer, /^RequestExecutionLevel user$/m);
   assert.match(installer, /^!insertmacro MUI_PAGE_DIRECTORY$/m);
-  assert.match(installer, /^Section "Core runtime" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
-  assert.match(installer, /^Section "Start at sign-in" SEC_AUTOSTART\s+SectionEnd$/m);
+  assert.match(installer, /^Section "Kotoyose" SEC_BASE\s+SectionIn RO\s+SectionEnd$/m);
+  assert.match(installer, /^Section "\$\(SEC_AUTOSTART_NAME\)" SEC_AUTOSTART\s+SectionEnd$/m);
   assert.deepEqual(Array.from(installer.matchAll(/^Section "([^"]+)" SEC_/gm), ([, name]) => name),
-    ['Core runtime', 'Start at sign-in', 'Desktop app']);
+    ['Kotoyose', '$(SEC_AUTOSTART_NAME)', '$(SEC_DESKTOP_NAME)']);
   assert.doesNotMatch(installer, /NOCLAUDE|UnselectSection \$\{SEC_(BASE|AUTOSTART)\}|MUI_FINISHPAGE_RUN_NOTCHECKED/);
-  assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "Launch now"$/m);
-  assert.match(installer, /Setup cannot install in the drive root/);
-  assert.match(installer, /exceed Windows path limits/);
-  assert.match(installer, /No uninstalls it, then installs in the folder you chose/);
+  assert.match(installer, /^!define MUI_FINISHPAGE_RUN_TEXT "\$\(FINISH_LAUNCH\)"$/m);
+  assert.match(texts.get('DIR_ROOT').en, /Setup cannot install in the drive root/);
+  assert.match(texts.get('DIR_LONG_ASK').en, /exceed Windows path limits/);
+  assert.match(texts.get('DIR_OTHER').en, /No uninstalls it, then installs in the folder you chose/);
   assert.match(installer, /kotoyose-child-app\.exe/);
   assert.match(installer, /kotoyose-child-background\.exe/);
+  // 前の版の Child は /S /UPDATE で入れ替わり、役割の記録を持たない。
+  assert.match(installer, /\$AppUpdate == "1"\s+\$\{If\} \$Role == ""\s+StrCpy \$Role "child"/);
+  // Host のデータは、選んだときだけ消す。作業フォルダの中のリンクの先は消さない。
+  assert.match(installer, /^Section \/o "un\.\$\(UN_HOST_NAME\)" UN_SEC_HOST$/m);
+  assert.doesNotMatch(installer, /^\s*RMDir \/r "\$LOCALAPPDATA\\kotoyose"/m);
 });
 
 test('a reload keeps the Settings session and a refused token asks to reopen Settings', async () => {

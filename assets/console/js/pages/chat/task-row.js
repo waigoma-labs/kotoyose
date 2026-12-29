@@ -3,13 +3,14 @@
 import { dot, statusChip } from "../../components/badge.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 const STATE_META = Object.freeze({
-  running: Object.freeze({ tone: "ring-positive", label: "Running" }),
-  approval: Object.freeze({ tone: "warning", label: "Approval" }),
-  completed: Object.freeze({ tone: "positive", label: "Completed" }),
-  failed: Object.freeze({ tone: "negative", label: "Failed" }),
-  cancelled: Object.freeze({ tone: "", label: "Cancelled" }),
+  running: Object.freeze({ tone: "ring-positive", label: t("Running") }),
+  approval: Object.freeze({ tone: "warning", label: t("Approval") }),
+  completed: Object.freeze({ tone: "positive", label: t("Completed") }),
+  failed: Object.freeze({ tone: "negative", label: t("Failed") }),
+  cancelled: Object.freeze({ tone: "", label: t("Cancelled") }),
 });
 
 /**
@@ -36,7 +37,7 @@ export function createStopControl({ onStop, fallbackError, redraw }) {
   const errors = new Map();
 
   function button(id, name) {
-    const label = (busy) => `${busy ? "Stopping" : "Stop"} ${name}`;
+    const label = (busy) => `${busy ? t("Stopping") : t("Stop")} ${name}`;
     const busy = stopping.has(id);
     const node = el("button", {
       type: "button", class: "btn btn-sm btn-quiet-danger chat-agent-stop", disabled: busy,

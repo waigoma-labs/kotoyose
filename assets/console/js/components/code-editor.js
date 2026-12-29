@@ -1,6 +1,7 @@
 // Code / document editor: a monospace textarea that grows with its content. Deliberately plain (no highlighting).
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 /**
  * @param {object} options
@@ -11,7 +12,7 @@ import { el } from "../core/dom.js";
  * @param {string} [options.ariaLabel]
  * @returns {{ node: HTMLTextAreaElement, read: () => string, setValue: (text: string) => void }}
  */
-export function codeEditor({ value = "", language = null, readOnly = false, rows = 12, ariaLabel = "Content" } = {}) {
+export function codeEditor({ value = "", language = null, readOnly = false, rows = 12, ariaLabel = t("Content") } = {}) {
   const node = el("textarea", {
     class: "input input-mono textarea code-editor",
     rows,

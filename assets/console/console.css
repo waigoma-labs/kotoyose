@@ -3,6 +3,7 @@
 @import url("css/base.css");
 @import url("css/components.css");
 @import url("css/components/image-lightbox.css");
+@import url("css/components/drawer.css");
 @import url("css/pages/login.css");
 @import url("css/pages/dashboard.css");
 @import url("css/pages/providers.css");

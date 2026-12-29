@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { quotaMeterModel, selectedConnection, windowApplies } from "./quota-model.js";
+import { quotaGroups, quotaList, quotaMeterModel, selectedConnection, windowApplies } from "./quota-model.js";
 
 const catalog = {
   models: [{ model_ref: "claude/opus", connections: [{ name: "sub", places: ["host"] }, { name: "key", places: ["host"] }] }],
@@ -51,4 +51,39 @@ test("nothing is shown without a number", () => {
   assert.equal(quotaMeterModel([], "codex/sol"), null);
   assert.equal(quotaMeterModel(undefined, "codex/sol"), null);
   assert.equal(quotaMeterModel([{ label: "5h", used_percent: null }], "codex/sol"), null);
+});
+
+test("the usage list: the selected connection first, each quota once, and none that is hidden or empty", () => {
+  const quota = (used_percent) => ({ quota: [{ label: "5h", used_percent }] });
+  const sub = (id, state, extra = {}) => ({ id, kind: "subscription", state, ...extra });
+  const connections = [
+    sub("claude", quota(30)), sub("claude-child", quota(30), { quota_from: "claude" }), sub("claude-twin", quota(30)),
+    sub("codex", quota(80)), sub("hidden", quota(10), { show_quota: false }), sub("grok", {}), { id: "key", kind: "api_key", state: quota(5) },
+  ];
+  const shown = (selected) => quotaList(connections, selected).map(({ id, via, selected: on }) => [id, via, on]);
+  assert.deepEqual(shown("codex"), [["codex", null, true], ["claude", null, false]]);
+  assert.deepEqual(shown("claude-child"), [["claude-child", "claude", true], ["codex", null, false]]);
+  assert.deepEqual(shown("hidden"), [["hidden", null, true], ["claude", null, false], ["codex", null, false]], "the one in use shows its own");
+  assert.deepEqual(shown(null), [["claude", null, false], ["codex", null, false]]);
+  assert.deepEqual(quotaList([], null), []);
+  // Two that share one quota, whose own connection is not shown: still one entry.
+  const numbers = quota(10);
+  const shared = [
+    { id: "source", kind: "subscription", show_quota: false, state: numbers },
+    { id: "through", kind: "subscription", quota_from: "source", state: numbers },
+    { id: "same", kind: "subscription", state: numbers },
+  ];
+  assert.deepEqual(quotaList(shared, null).map(({ id }) => id), ["through"]);
+});
+
+test("usage is grouped by provider, whatever machine a connection runs on", () => {
+  const sub = (id, provider, used_percent) => ({ id, provider, kind: "subscription", state: { quota: [{ label: "5h", used_percent }] } });
+  const connections = [
+    sub("agy-child", "agy-cli", 1), sub("antigravity-cli", "antigravity", 2), sub("claude-child", "claude", 3),
+    sub("codex-cli", "codex", 4), sub("claude-cli", "claude", 5), sub("mine", undefined, 6),
+  ];
+  const shown = quotaGroups(connections, "claude-cli").map(({ provider, entries }) => [provider, entries.map(({ id }) => id)]);
+  assert.deepEqual(shown, [
+    ["claude", ["claude-cli", "claude-child"]], ["antigravity", ["agy-child", "antigravity-cli"]], ["codex", ["codex-cli"]], ["mine", ["mine"]],
+  ]);
 });

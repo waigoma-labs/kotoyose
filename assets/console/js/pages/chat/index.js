@@ -3,6 +3,7 @@
 
 import { stripNotices } from "./agent-notice.js";
 import { api } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { isTouchInput } from "../../core/touch.js";
 import { icon } from "../../components/icons.js";
 import { el } from "../../core/dom.js";
@@ -20,7 +21,7 @@ import { mountMemoPanel, mountMemoToggle } from "./memo-panel.js";
 import { createMemoSync } from "./memo-sync.js";
 import { mountSideChatPanel } from "./side-panel.js";
 import { createSideSync } from "./side-sync.js";
-import { applyStoredFocusMode, setFocusMode, trackScrollbarWidth } from "./focus-mode.js";
+import { applyFocusMode, setFocusMode, trackScrollbarWidth, watchPhone } from "./focus-mode.js";
 import { newestInteractionId, parseRoute, preferredModel } from "./helpers.js";
 import { mountSidePane } from "./side-pane.js";
 import { forkConversation } from "./rewind.js";
@@ -36,15 +37,25 @@ import { mountStatusBar } from "./status-bar.js";
 import { mountStream } from "./stream.js";
 import { mountTabs } from "./tabs.js";
 import { mountTrajectory } from "./trajectory.js";
-import { createViewSwitch } from "./view-switch.js";
-import { mountSwipe } from "./swipe.js";
-import { isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
+import { createViewSwitch } from "../../components/view-switch.js";
+import { provideMenu, showMenu } from "../../components/left-menus.js";
+import { guideHash, isUntouched } from "../start/model.js";
+import { mountSwipe } from "../../components/swipe.js";
+import { PHONE, matches } from "../../core/screen.js";
+import { isBackgroundChild, isInProgressInteraction, partitionHistoryTurns } from "./turn-status.js";
 import { initialSelection, requestFields, storedConnection } from "./selection/selection-model.js";
 import { turnStore } from "./turn-store.js";
 import { createTitlePoll } from "./title-poll.js";
 import { createHostSync } from "./host-sync.js";
 
 export async function renderChat(main, { config, rest, query = null }) {
+  // The desktop app opens at the last chat, even one of a Host that was installed anew. With nothing set up it cannot
+  // answer, so the guide comes first.
+  const guide = rest.length && !isUntouched(config) ? null : guideHash(config);
+  if (guide) {
+    location.replace(guide);
+    return undefined;
+  }
   const chat = { main, config, rest };
   main.classList.add("main--wide", "main--chat");
   const initialRoute = parseRoute(rest);
@@ -85,8 +96,8 @@ export async function renderChat(main, { config, rest, query = null }) {
   chat.catalog = {
     aliases: Object.keys(config?.aliases ?? {}).sort().map((name) => ({ name })),
   };
-  chat.initialSelection = (settings, turns) => initialSelection({
-    catalog: chat.catalog, sessionSettings: settings, turns, preferred: preferredModel(),
+  chat.initialSelection = (settings, turns, { fresh = false } = {}) => initialSelection({
+    catalog: chat.catalog, fresh, sessionSettings: settings, turns, preferred: preferredModel(),
     rememberedConnection: (ref) => chat.modelConnections?.get(ref) ?? null,
   });
   chat.selection = chat.initialSelection();
@@ -195,7 +206,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (metrics.eventsError !== lastEventsError) {
       lastEventsError = metrics.eventsError;
       if (lastEventsError) {
-        chat.errorArea.replaceChildren(errorLine(`Could not load turn events: ${lastEventsError}`));
+        chat.errorArea.replaceChildren(errorLine(t`Could not load turn events: ${lastEventsError}`));
       } else {
         chat.errorArea.replaceChildren();
       }
@@ -251,57 +262,61 @@ export async function renderChat(main, { config, rest, query = null }) {
   };
 
   // Focus view: only an attribute on <html> changes, so the composer and the running stream stay mounted.
-  let focusOn = applyStoredFocusMode();
-  function toggleFocus() {
-    focusOn = !focusOn;
-    setFocusMode(focusOn);
+  let focusOn = applyFocusMode();
+  function showFocus(on) {
+    if (on === focusOn) return;
+    focusOn = on;
     viewSwitch.sync();
     sidebar.syncFocus();
     placeTabs();
     chat.syncTitle();
+    syncAgentsCue();
   }
+  const stopWatchingPhone = watchPhone(() => { if (chat.isAlive()) showFocus(applyFocusMode()); });
   chat.isFocus = () => focusOn;
-  // One switch for both views, at the top left of the chat list pane (the drawer's top row on a phone).
+  // At the top left of the chat list pane. On a phone, where the pane is a drawer, it shows the Console's menu there.
   const viewSwitch = createViewSwitch({
-    isFocus: () => focusOn,
-    choose: (focus) => {
-      if (focus === focusOn) return;
-      sidebar.closeDrawer();
-      toggleFocus();
-      // On a phone the switch is inside the closed (or still closing) drawer: its toggle takes the focus instead.
-      const unreachable = viewSwitch.node.offsetParent === null || Boolean(viewSwitch.node.closest?.("[inert]"));
-      if (unreachable && sidebar.drawerToggle.offsetParent !== null) sidebar.drawerToggle.focus();
-      else viewSwitch.focusCurrent();
+    views: [
+      { id: "console", icon: "console", label: t("Console view") },
+      { id: "chat", icon: "chat", label: t("Focus view") },
+    ],
+    current: () => (focusOn ? "chat" : "console"),
+    choose: (view) => {
+      if (matches(PHONE)) {
+        sidebar.drawer.close({ slide: false });
+        showMenu("console", { returnTo: sidebar.drawer.toggle });
+        return;
+      }
+      setFocusMode(view === "chat");
+      showFocus(view === "chat");
+      viewSwitch.focusCurrent();
     },
   });
 
   // Narrow view only (chat.css): the sidebar's "New chat" row is behind the drawer there.
   const newChatButton = el("button", {
-    type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": "New chat", title: "New chat",
+    type: "button", class: "chat-icon-btn chat-focus-new", "aria-label": t("New chat"), title: t("New chat"),
     onclick: () => sidebar.startNewChat(),
   }, icon("compose"));
 
   sidebar.topControls.append(viewSwitch.node);
   // When the header has no room for Executions and Tasks (a phone, or a chat column squeezed by the pane), the ... menu
-  // offers them, and on a phone the other view as well. chat.css hides them under the same width with
+  // offers them. chat.css hides them under the same width with
   // `@container chatstage (max-width: 559px)`; a container query measures the content box, which is `clientWidth` here
   // (the stage has a border but no padding), so both sides cut at the same pixel.
   const COLLAPSE_BELOW_PX = 560;
+  const isHeaderTight = () => matches(PHONE) || (stage.clientWidth > 0 && stage.clientWidth < COLLAPSE_BELOW_PX);
+  // The focus view has no Tasks button to begin with: its side pane's toggle carries the cue.
+  const areTasksInMenu = () => !focusOn && isHeaderTight();
   chat.menuExtras = () => {
-    const phone = Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches);
-    const stageWidth = stage.clientWidth;
-    if (!phone && !(stageWidth > 0 && stageWidth < COLLAPSE_BELOW_PX)) return [];
-    const items = [];
-    if (!focusOn || chat.conversationKey) {
-      items.push({ label: "Executions", action: () => { location.hash = chat.execLink.getAttribute("href"); } });
-    }
-    if (!focusOn) {
+    if (!isHeaderTight()) return [];
+    const items = [{ label: t("Executions"), action: () => { location.hash = chat.execLink.getAttribute("href"); } }];
+    if (areTasksInMenu()) {
       const agents = agentsPanel.badge();
       const label = agents.count > 0
-        ? `Tasks (${agents.count} running${agents.tone === "attention" ? ", needs approval" : ""})` : "Tasks";
+        ? t`Tasks (${agents.count} running${agents.tone === "attention" ? t(", needs approval") : ""})` : t("Tasks");
       items.push({ label, action: () => sidePane.togglePanel("agents", chat.headerMenuControl.trigger) });
     }
-    if (phone) items.push({ label: focusOn ? "Console view" : "Focus view", action: toggleFocus });
     return items;
   };
   // The composer's context ring opens the Context tab.
@@ -311,16 +326,16 @@ export async function renderChat(main, { config, rest, query = null }) {
   const headerRight = el("div", { class: "chat-header-right" }, chat.execLink, agentsToggle.node, memoToggle.node);
   sidePane = mountSidePane({
     panels: [
-      { id: "changes", label: "Changes", icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
-      { id: "agents", label: "Background tasks", icon: "agents", summary: () => agentsPanel.summary(),
+      { id: "changes", label: t("Changes"), icon: "diff", node: changesPanel.node, summary: () => changesPanel.summary(), touchOnScroll: true },
+      { id: "agents", label: t("Background tasks"), icon: "agents", summary: () => agentsPanel.summary(),
         node: tasksPanelNode({ agents: agentsPanel.node, commands: commandsPanel.node }) },
-      { id: "file", label: "File", icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
-      { id: "memo", label: "Memo", icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
-      { id: "side", label: "Side chat", icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
+      { id: "file", label: t("File"), icon: "file", node: filePanel.node, summary: () => filePanel.summary() },
+      { id: "memo", label: t("Memo"), icon: "list", node: memoPanel.node, summary: () => memoPanel.summary() },
+      { id: "side", label: t("Side chat"), icon: "chat", node: sidePanel.node, summary: () => sidePanel.summary() },
     ],
     getKey: () => chat.conversationKey,
     // One drawer at a time on a phone: the chat list makes way for the pane.
-    beforeDrawer: () => sidebar.closeDrawer(),
+    beforeDrawer: () => sidebar.drawer.close(),
     onChange: ({ open, panel }) => {
       agentsToggle.setShowing(open && panel === "agents");
       if (open && panel === "file") filePanel.shown();
@@ -347,10 +362,10 @@ export async function renderChat(main, { config, rest, query = null }) {
   agentsToggle.update(agentsPanel.badge());
   const header = el("header", { class: "card-head chat-header" },
     // The ... menu follows the title in both views, so the tab order is the visual order.
-    el("div", { class: "chat-header-left" }, sidebar.drawerToggle,
+    el("div", { class: "chat-header-left" }, sidebar.drawer.toggle,
       headerMain, chat.headerMenu, newChatButton, chat.settingsMeta),
     headerRight);
-  const stage = el("section", { class: "card chat-stage", "aria-label": "Active conversation" },
+  const stage = el("section", { class: "card chat-stage", "aria-label": t("Active conversation") },
     header,
     chat.handoffBanner,
     chat.errorArea,
@@ -380,7 +395,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   };
 
   const layout = el("div", { class: "chat-layout" },
-    sidebar.backdrop,
+    sidebar.drawer.backdrop,
     sidebar.node,
     stage,
     sidePane.backdrop,
@@ -391,18 +406,19 @@ export async function renderChat(main, { config, rest, query = null }) {
   tabs.restore(chat.conversationKey);
   placeTabs();
   sidePane.bindLayout(layout, stage);
-  sidebar.resumeDrawer();
+  sidebar.drawer.resume();
+  const withdrawMenu = provideMenu("chat", sidebar.drawer.open);
   // Where the chat list and the side pane lie over the chat (chat.css), a swipe on a touch device moves them.
   const stopSwipe = mountSwipe(layout, {
-    enabled: () => isTouchInput() && Boolean(globalThis.matchMedia?.("(max-width: 640px)")?.matches),
-    state: () => ({ listOpen: sidebar.isDrawerOpen(), paneOpen: sidePane.isOpen() }),
+    enabled: () => isTouchInput() && matches(PHONE),
+    state: () => ({ leftOpen: sidebar.drawer.isOpen(), rightOpen: sidePane.isOpen() }),
     actions: {
-      "open-list": sidebar.openDrawer,
-      "close-list": sidebar.closeDrawer,
-      "open-pane": () => sidePane.show(null, { opener: sidePane.toggle }),
-      "close-pane": () => sidePane.close({ restoreFocus: true }),
+      "open-left": () => sidebar.drawer.open(),
+      "close-left": () => sidebar.drawer.close(),
+      "open-right": () => sidePane.show(null, { opener: sidePane.toggle }),
+      "close-right": () => sidePane.close({ restoreFocus: true }),
     },
-    drag: (action) => (action.endsWith("-list") ? sidebar.dragDrawer() : sidePane.drag()),
+    drag: (action) => (action.endsWith("-left") ? sidebar.drawer.drag() : sidePane.drag()),
   });
   if (chat.restoreConversationDraft?.()) {
     chat.fitTextarea();
@@ -420,7 +436,7 @@ export async function renderChat(main, { config, rest, query = null }) {
   const catalogReady = catalogRead.then(([catalogResult]) => {
     if (!chat.isAlive()) return;
     if (catalogResult.status === "fulfilled") chat.catalog = catalogResult.value;
-    else chat.errorArea.append(errorLine(`Could not load selection catalog: ${catalogResult.reason.message}`));
+    else chat.errorArea.append(errorLine(t`Could not load selection catalog: ${catalogResult.reason.message}`));
     if (initialRoute.conversationKey) return;
     chat.selection = chat.newChatSelection();
     chat.loadingSelection = false;
@@ -480,7 +496,7 @@ export async function renderChat(main, { config, rest, query = null }) {
     if (!key || !chat.isAlive()) return false;
     const seq = ++reloadSeq;
     const keptShown = initial && showKept(key);
-    if (initial && !keptShown) chat.messagesEl.replaceChildren(loadingState("Loading conversation…"));
+    if (initial && !keptShown) chat.messagesEl.replaceChildren(loadingState(t("Loading conversation…")));
     try {
       const [detail] = await Promise.all([
         api.sessionDetail(key, {
@@ -520,6 +536,7 @@ export async function renderChat(main, { config, rest, query = null }) {
         if (Number.isInteger(firstOwned?.metadata?.queued) && !liveRecord.queued) {
           liveRecord.queued = firstOwned.metadata.queued;
         }
+        if (isBackgroundChild(firstOwned?.metadata)) liveRecord.backgroundChild = true;
         // Rewind がこの turn のファイルを札に戻せるようにする。
         if (Array.isArray(firstOwned?.metadata?.attached_files) && !liveRecord.attachedFiles) {
           liveRecord.attachedFiles = firstOwned.metadata.attached_files;
@@ -583,7 +600,7 @@ export async function renderChat(main, { config, rest, query = null }) {
           chat.syncSelectionRow();
           chat.renderAttachments();
           chat.syncSendButton();
-          chat.messagesEl.replaceChildren(errorLine(`Could not load conversation: ${err.message}`));
+          chat.messagesEl.replaceChildren(errorLine(t`Could not load conversation: ${err.message}`));
           chat.bindLiveTurn(key);
           chat.refreshInsights();
         }
@@ -607,14 +624,13 @@ export async function renderChat(main, { config, rest, query = null }) {
     });
   });
 
-  // The phone console hides the Tasks button: its attention state shows as a dot on the ... trigger, and an open
-  // menu shows the current count.
+  // Where the ... menu holds Tasks, its trigger says that something waits there, and an open menu shows the count.
   function syncAgentsCue() {
     const attention = agentsPanel.badge().tone === "attention";
-    chat.headerMenuControl.setCue(attention ? "agents need approval" : null);
+    chat.headerMenuControl.setCue(attention && areTasksInMenu() ? t("agents need approval") : null);
     chat.headerMenuControl.refresh();
     agentsToggle.update(agentsPanel.badge());
-    sidePane.setCue(attention ? "agents need approval" : null);
+    sidePane.setCue(attention ? t("agents need approval") : null);
     // A pane that opened only for an approval closes again once nothing is waiting (see side-pane.js).
     if (!attention) sidePane.releaseAuto();
     sidePane.refresh();
@@ -677,7 +693,7 @@ export async function renderChat(main, { config, rest, query = null }) {
       // (`null`: the older turns could not be read; that failure is on the screen already.)
       const forked = forkRequested ? ok && await forkConversation(chat) : true;
       if (forked === false) {
-        chat.errorArea.replaceChildren(errorLine("This conversation cannot be forked right now."));
+        chat.errorArea.replaceChildren(errorLine(t("This conversation cannot be forked right now.")));
       }
     }).finally(() => {
       initialLoadInFlight = null;
@@ -703,6 +719,8 @@ export async function renderChat(main, { config, rest, query = null }) {
     sidePanel.cleanup();
     sidePane.cleanup();
     stopSwipe();
+    stopWatchingPhone();
+    withdrawMenu();
     sidebar.cleanup();
     chat.saveDraft?.();
     chat.rememberScroll?.();

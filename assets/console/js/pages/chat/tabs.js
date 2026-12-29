@@ -1,11 +1,12 @@
 // Accessible Chat / Trajectory / Context tabs with per-conversation sessionStorage persistence.
 
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 
 export const CHAT_TABS = Object.freeze([
-  Object.freeze({ id: "chat", label: "Chat" }),
-  Object.freeze({ id: "trajectory", label: "Trajectory" }),
-  Object.freeze({ id: "context", label: "Context" }),
+  Object.freeze({ id: "chat", label: t("Chat") }),
+  Object.freeze({ id: "trajectory", label: t("Trajectory") }),
+  Object.freeze({ id: "context", label: t("Context") }),
 ]);
 
 export const DEFAULT_CHAT_TAB = "chat";
@@ -88,7 +89,7 @@ export function mountTabs(chat, { panels, storage = createTabStorage(), onChange
   const tablist = el("div", {
     class: "chat-tabs",
     role: "tablist",
-    "aria-label": "Conversation views",
+    "aria-label": t("Conversation views"),
   });
 
   const panelsWrap = el("div", { class: "chat-panels" });

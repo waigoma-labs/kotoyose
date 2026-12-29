@@ -188,6 +188,8 @@ async fn approvals_questions_and_unread_are_counted_together() {
     assert_eq!(counts(&empty), [0, 0, 0, 0]);
     assert_eq!(empty["items"], json!([]));
     assert_eq!(empty["conversations"], json!({}));
+    assert_eq!(empty["running"], 0);
+    assert_eq!(empty["limits"], json!({}));
 
     for (model, conversation) in [("ask", "needs-approval"), ("question", "needs-answer")] {
         assert_eq!(
@@ -197,6 +199,8 @@ async fn approvals_questions_and_unread_are_counted_together() {
     }
     let waiting = attention_where(&app, |body| counts(body)[3] == 2).await;
     assert_eq!(counts(&waiting), [1, 1, 0, 2]);
+    // 回答を待っている間も、turn は終わっていない。
+    assert_eq!(waiting["running"], 2);
     let approval = item(&waiting, "approval");
     assert_eq!(approval["conversation_key"], "needs-approval");
     assert_eq!(approval["title"], "Run ls");
@@ -236,6 +240,7 @@ async fn approvals_questions_and_unread_are_counted_together() {
     assert_eq!(decided.status(), StatusCode::OK);
     let after = attention_where(&app, |body| counts(body)[2] == 1).await;
     assert_eq!(counts(&after), [0, 1, 1, 2]);
+    assert_eq!(after["running"], 1);
     let unread = item(&after, "unread");
     assert_eq!(unread["conversation_key"], "needs-approval");
     assert_eq!(unread["status"], "completed");

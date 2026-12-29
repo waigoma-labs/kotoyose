@@ -995,7 +995,7 @@ function reset() {
   turnStore._resetForTest();
   globalThis.window.addEventListener = () => {};
   globalThis.window.removeEventListener = () => {};
-  globalThis.window.matchMedia = () => ({ matches: false });
+  globalThis.matchMedia = () => ({ matches: false });
   api.sessions = async () => ({ items: [], total: 0 });
   api.sessionDetail = async () => ({ title: "Chat", turns: [] });
   api.interactionEvents = async () => ({ items: [] });

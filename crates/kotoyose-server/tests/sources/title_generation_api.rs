@@ -221,6 +221,14 @@ async fn omitted_fields_keep_their_current_values() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["candidates"], json!([]));
     assert_eq!(body["max_per_hour"], 7);
+
+    // effort も往復する。設定ファイルの候補には書かない (前の版が読めるように)。
+    let with_effort =
+        json!([{"connection": "cli-sub", "model": "claude-haiku-4-5", "effort": "low"}]);
+    let (status, body) = put(&app, json!({"candidates": with_effort})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["candidates"], with_effort);
+    assert_eq!(get_json(&app, PATH).await.1["candidates"], with_effort);
 }
 
 #[tokio::test]
@@ -241,6 +249,7 @@ async fn invalid_bodies_are_422_without_echoing_values_and_change_nothing() {
         json!({"candidates": "LEAK-VALUE"}),
         json!({"LEAK-VALUE": 1}),
         json!({"candidates": [{"connection": "api-key", "model": "m", "LEAK-VALUE": 1}]}),
+        json!({"candidates": [{"connection": "api-key", "model": "m", "effort": "--LEAK-VALUE"}]}),
         json!("LEAK-VALUE"),
         json!([1, 2]),
         json!({"candidates": [

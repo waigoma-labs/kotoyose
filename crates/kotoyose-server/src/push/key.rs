@@ -12,10 +12,7 @@ pub(crate) fn default_path() -> PathBuf {
     std::env::var_os("KOTOYOSE_VAPID_KEY_PATH")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/vapid.key")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("vapid.key"))
 }
 
 fn invalid() -> io::Error {

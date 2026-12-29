@@ -21,6 +21,8 @@
   --warning: #e5a54b;
   /* Yellow of the "needs you" dot in the conversation list: apart from the amber of warnings and the red of failures. */
   --attention: #f2d03b;
+  /* Blue of a chat that goes on by itself once a usage limit resets. */
+  --scheduled: #6ea8fe;
   --negative: #e5484d;
   /* The same red for small text on raised surfaces (row highlights, diff stats): 4.5:1 and up where --negative is 3.8:1. */
   --negative-text: #f2777b;
@@ -52,4 +54,11 @@
   --family-xai-fg: #e2e8f0;
   --family-other-bg: rgba(163, 169, 184, 0.14);
   --family-other-fg: #a3a9b8;
+  /* Three text levels and two background steps for quiet controls. Nothing dimmer than --fx-3. */
+  --fx-1: var(--text);
+  --fx-2: rgba(238, 240, 245, .80);
+  --fx-3: rgba(238, 240, 245, .55);
+  --fx-hover: rgba(238, 240, 245, .06);
+  --fx-active: rgba(238, 240, 245, .09);
+  --fx-ring: rgba(63, 185, 166, .6);
 }

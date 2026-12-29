@@ -1,5 +1,7 @@
 /* Enrollment card (js/pages/children/enrollment.js). */
 .enroll-result { display: grid; gap: 8px; min-width: 0; }
+.enroll-address { display: inline-flex; align-items: center; gap: 6px; }
+.enroll-setup > p { margin: 0; }
 .enroll-code {
   margin: 0;
   padding: 8px 10px;

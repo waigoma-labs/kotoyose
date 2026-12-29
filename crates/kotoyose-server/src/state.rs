@@ -34,6 +34,8 @@ use crate::auth::AdminAuthConfig;
 /// `RwLock` は async ハンドラから待つため tokio のロックを使う。
 pub struct AppState {
     pub host_update: Arc<crate::host_update::HostUpdate>,
+    /// Get started から入れている CLI (メモリだけ)。
+    pub(crate) cli_installs: Arc<crate::cli_install::CliInstalls>,
     pub work: Arc<crate::work_gauge::WorkGauge>,
     pub(crate) login_sessions: crate::routes::admin_login::LoginSessions,
     pub(crate) mcp_status: RwLock<crate::routes::mcp_status::StatusCache>,
@@ -107,6 +109,10 @@ pub struct AppState {
     pub sessions: Arc<SessionRepository>,
     /// 保存先の選択。メモリだけで動かすときは None。
     pub storage: Option<Arc<crate::storage_choice::StorageChoice>>,
+    /// 見張り役が読む設定ファイル。渡されたときだけ、画面からパスワードを変えられる。
+    pub settings_file: Option<PathBuf>,
+    /// Child の受け口を開けなかった理由。画面から有効にした受け口だけが、Host を止めずにここへ残す。
+    pub child_listener_error: std::sync::OnceLock<String>,
     /// Host の取り込み状態 (処理済みファイルの記録と同時実行の制御)。
     pub(crate) host_imports: crate::routes::host_import::HostImports,
     /// Host 自身のセッションフォルダを探す起点。テストでは一時フォルダへ差し替える。
@@ -317,16 +323,22 @@ impl AppState {
         let files = Arc::new(crate::files::FileInbox::from_env());
         files.connect(child_hub.clone(), work.clone());
         Arc::new(Self {
-            host_update: Arc::new(crate::host_update::HostUpdate::new(
-                crate::host_update::executable(),
-                kotoyose_sources::http::SourceHttp::new(
-                    kotoyose_sources::policy::Endpoints::releases(),
-                    kotoyose_sources::policy::Limits::DEFAULT,
-                ),
-                crate::host_update::REPOSITORY.into(),
-                std::env::var_os("INVOCATION_ID").is_some()
-                    || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
-            )),
+            cli_installs: Arc::default(),
+            host_update: Arc::new(
+                crate::host_update::HostUpdate::new(
+                    crate::host_update::executable(),
+                    kotoyose_sources::http::SourceHttp::new(
+                        kotoyose_sources::policy::Endpoints::releases(),
+                        kotoyose_sources::policy::Limits::DEFAULT,
+                    ),
+                    crate::host_update::REPOSITORY.into(),
+                    std::env::var_os("INVOCATION_ID").is_some()
+                        || std::env::var("KOTOYOSE_SUPERVISED").as_deref() == Ok("1"),
+                )
+                .with_method(crate::host_update::Method::detect(
+                    std::env::var("KOTOYOSE_SETUP_UPDATE").as_deref() == Ok("1"),
+                )),
+            ),
             commands: Arc::new(crate::commands::Commands::new(work.clone(), commands_dir)),
             work,
             login_sessions: Default::default(),
@@ -379,10 +391,12 @@ impl AppState {
             bound: std::sync::OnceLock::new(),
             bridge_grants: Arc::default(),
             host_imports: Default::default(),
-            import_home: std::env::var_os("HOME").map(PathBuf::from),
+            import_home: kotoyose_runtime::home::user_home(),
             config: Arc::new(RwLock::new(config)),
             config_path,
             storage: None,
+            settings_file: None,
+            child_listener_error: std::sync::OnceLock::new(),
             projects: Arc::new(ProjectStore::new((*sessions).clone())),
             tags: Arc::new(TagStore::new(pool.clone())),
             sessions,
@@ -491,19 +505,13 @@ fn skill_cache_dir() -> PathBuf {
     std::env::var_os("KOTOYOSE_SKILL_CACHE_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/skill-cache")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("skill-cache"))
 }
 
 fn host_declarations_dir() -> PathBuf {
     std::env::var_os("KOTOYOSE_PROVIDER_DECLARATIONS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".local/share/kotoyose/provider-declarations")
-        })
+        .unwrap_or_else(|| kotoyose_runtime::home::state_path("provider-declarations"))
 }
 
 pub(crate) fn load_declarations_from(path: &std::path::Path) -> Vec<ProviderDeclaration> {

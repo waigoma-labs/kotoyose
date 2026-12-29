@@ -1,6 +1,7 @@
 // The Console's end of the desktop app's switch: asks the app to show this computer's Child.
 
 import { CHILD_FAILED_EVENT, canOpenChild, openChild } from "../core/desktop-bridge.js";
+import { t } from "../core/i18n.js";
 import { brandMark } from "./brand-mark.js";
 import { desktopSwitch } from "./desktop-switch.js";
 
@@ -14,7 +15,7 @@ export function childSwitch() {
   const node = desktopSwitch({
     mark: brandMark(),
     name: "Kotoyose",
-    label: "Switch app",
+    label: t("Switch app"),
     apps: [
       { name: "Kotoyose Desktop", current: true },
       {
@@ -36,7 +37,7 @@ export function childSwitch() {
     if (!waiting) return;
     waiting = false;
     node.setBusy(false);
-    node.setFailed(String(event.detail?.reason || "Could not open Kotoyose Child"));
+    node.setFailed(String(event.detail?.reason || t("Could not open Kotoyose Child")));
   };
   globalThis.window.addEventListener?.(CHILD_FAILED_EVENT, failed);
   return node;

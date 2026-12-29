@@ -2,16 +2,22 @@
 pub mod advisor;
 pub mod anthropic_bridge;
 pub mod approvals;
+pub mod cli_binary;
 pub mod drivers;
+pub mod env_file;
 pub mod error;
 pub mod files;
 pub mod folders;
+pub mod home;
 mod host_acp;
 pub mod installer;
 pub mod isolation;
 pub mod login;
 pub mod marked;
 pub mod mcp_bridge;
+pub mod official_installer;
+pub mod paths;
+pub mod powershell;
 pub mod quota;
 pub mod rate_limits;
 pub mod redact;
@@ -21,6 +27,8 @@ pub mod session_store;
 pub mod skills;
 pub mod steer;
 pub mod types;
+#[cfg(windows)]
+pub mod windows_process;
 pub use advisor::{Advice, AdviceRequest, Advisory, ApprovalAdvisor};
 pub use approvals::{ApprovalRegistry, TurnApprovals};
 pub use drivers::{

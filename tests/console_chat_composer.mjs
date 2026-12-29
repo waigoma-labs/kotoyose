@@ -245,6 +245,20 @@ composerTest("selection_row_renders_five_chips_and_send", async () => {
   assert.equal(button("Full"), undefined);
 });
 
+composerTest("each menu offers a way to add what is missing", async () => {
+  await chip("toolset").fire("click");
+  assert.equal(main.all("a").find((link) => link.textContent === "+ New toolset").getAttribute("href"), "#/toolsets/new");
+}, undefined, null, { ...catalog, toolsets: [] });
+
+composerTest("the folder menu goes straight to the folder browser", async () => {
+  api.browse = async (path) => ({ path: path || "/host", parent: null, entries: [] });
+  await chip("folder").fire("click");
+  await button("+ Add a folder…").fire("click");
+  await flush();
+  assert.ok(side(), "the machine's panel is open");
+  assert.ok(pathField(), "on its folder browser");
+});
+
 const autoCatalog = {
   ...catalog,
   allow_full: true,
@@ -857,7 +871,7 @@ composerTest("folder_picker_creates_folder_and_reopens_it", async () => {
   await flush();
   await main.all("button").find((b) => b.textContent.startsWith("Work")).fire("click");
   await flush();
-  await button("New folder").fire("click");
+  await main.all("button").find((b) => b.getAttribute("aria-label") === "New folder").fire("click");
   const input = main.all("input").find((n) => n.getAttribute("aria-label") === "New folder name");
   input.value = "..";
   await button("Create").fire("click");
@@ -886,6 +900,9 @@ test("approval_card_allow_for_session", async () => {
   await action(card).fire("click");
   assert.deepEqual(calls, [["approval-id", "allow_for_session"], ["approval-id", "allow_for_session"]]);
   assert.equal(action(card), undefined);
+  // A request that can only be allowed once does not offer it.
+  const once = buildApprovalCard({ ...event, once: true }, async () => {});
+  assert.deepEqual(once.all("button").map((b) => b.textContent), ["Allow once", "Reject once"]);
 });
 
 composerTest("header_menu_has_rename_move_delete", async () => {
@@ -1403,7 +1420,7 @@ test("opening a folder outside every place adds a place for it, reloads the cata
       await more("Folders on this machine").fire("click");
       await button("Open folder…").fire("click");
       await flush();
-      assert.ok(button("Home"), "the Host browser starts from home");
+      assert.ok(main.all("button").find((b) => b.getAttribute("aria-label") === "Home folder"), "the Host browser starts from home");
       assert.equal(button("Use"), undefined, "one action only");
       assert.equal(button("Add").getAttribute("title"), "New place proj");
       assert.ok(side().all("span").some((node) => node.className === "path-choose-note" && node.textContent === "New place proj"));
@@ -1543,7 +1560,8 @@ composerTest("Open folder turns the machine panel into the folder browser, and P
   assert.equal(list.hidden, true);
   assert.equal(back.hidden, false);
   const tools = view.all("div").find((node) => node.className === "path-picker-tools");
-  assert.deepEqual(tools.all("button").map((b) => b.textContent), ["Home", "Parent folder", "Add"]);
+  assert.deepEqual(tools.all("button").map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ["Home folder", "Parent folder", "New folder", "Add"]);
   const folder = button("proj");
   assert.equal(folder.className, "folder-row", "the folders follow the toolbar");
   assert.equal(folder.querySelector("span").className, "folder-row-icon");
@@ -1849,7 +1867,8 @@ composerTest("with an alias selected, its name shows in the strip and the header
 test("approval short labels follow the value, not the width", async () => {
   const { approvalShortLabel } = await import("../assets/console/js/pages/chat/selection/selection-model.js");
   assert.equal(approvalShortLabel("read-only", "Read only"), "Read");
-  assert.equal(approvalShortLabel("edit-auto-ask", "Auto edit, ask"), "Auto");
+  assert.equal(approvalShortLabel("edit-auto-ask", "Auto edit, ask"), "Edit?");
+  assert.equal(approvalShortLabel("auto", "Auto"), "Auto");
   assert.equal(approvalShortLabel("ask-all", "Ask all"), "Ask");
   assert.equal(approvalShortLabel("ask", "Ask"), "Ask");
   assert.equal(approvalShortLabel("full", "Full"), "Full");
@@ -1861,7 +1880,7 @@ test("every approval value has its own short label of at most five characters", 
   const shorts = Object.keys(APPROVAL_NAMES).map((id) => APPROVAL_SHORT[id]);
   assert.equal(new Set(shorts).size, shorts.length, "no two canonical values share a label");
   assert.ok(shorts.every((label) => label && label.length <= 5));
-  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Auto", "AI", "Full"]);
+  assert.deepEqual(shorts, ["Read", "Ask", "Edit", "Edit?", "Auto", "Full"]);
 });
 
 for (const [target, forks] of [["work", false], ["win", true]]) {

@@ -1,6 +1,7 @@
 // Searchable read-only tool list for the current MCP connection status.
 
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { textInput } from "../../components/form.js";
 import { mcpState } from "./status.js";
 
@@ -10,7 +11,7 @@ const PREVIEW_ROWS = 10;
 /** Render cached or freshly checked tools and refresh the card when the status changes. */
 export function toolsCard({ name, getStatus, onCheck }) {
   const count = el("span", { class: "hint" });
-  const search = textInput("", { "aria-label": "Search tools", placeholder: "Search tools…" }, { mono: false });
+  const search = textInput("", { "aria-label": t("Search tools"), placeholder: t("Search tools…") }, { mono: false });
   const rows = el("div", { class: "mcp-tool-list" });
   const message = el("div", { class: "row-status", role: "status" });
   const check = el("button", { class: "btn btn-sm", type: "button", onclick: onCheck });
@@ -19,8 +20,8 @@ export function toolsCard({ name, getStatus, onCheck }) {
     showAll = !showAll;
     redraw();
   } });
-  const node = el("section", { class: "sub-section probe-box", "aria-label": name ? `Tools for ${name}` : "Tools" },
-    el("div", { class: "sub-head" }, el("h3", { class: "sub-title" }, "Tools"), count),
+  const node = el("section", { class: "sub-section probe-box", "aria-label": name ? t`Tools for ${name}` : t("Tools") },
+    el("div", { class: "sub-head" }, el("h3", { class: "sub-title" }, t("Tools")), count),
     search, message, rows, toggle);
 
   function redraw() {
@@ -30,14 +31,14 @@ export function toolsCard({ name, getStatus, onCheck }) {
     const tools = Array.isArray(status?.tools) ? status.tools : null;
     const total = status?.tool_count ?? tools?.length;
     const failed = !connected && Boolean(mcpState(status).tone);
-    count.textContent = connected && total != null ? `${total} ${total === 1 ? "tool" : "tools"}` : "";
+    count.textContent = connected && total != null ? counted(total, "tool") : "";
     search.hidden = !connected || !tools?.length;
     message.hidden = connected && tools !== null;
     if (message.hidden) message.replaceChildren();
-    else if (checking) message.replaceChildren("Checking…");
+    else if (checking) message.replaceChildren(t("Checking…"));
     else {
-      check.textContent = failed ? "Try again" : "Check";
-      message.replaceChildren(failed ? status.error || "Check failed" : "Check to load tools", check);
+      check.textContent = failed ? t("Try again") : t("Check");
+      message.replaceChildren(failed ? status.error || t("Check failed") : t("Check to load tools"), check);
     }
 
     const query = search.value.trim().toLowerCase();
@@ -52,7 +53,7 @@ export function toolsCard({ name, getStatus, onCheck }) {
         el("div", {}, el("span", { class: "mono" }, name),
           description ? el("span", { class: "settings-item-description" }, description) : null))));
     toggle.hidden = searching || matches.length <= PREVIEW_ROWS;
-    toggle.textContent = showAll ? "Show fewer" : `Show all ${matches.length} tools`;
+    toggle.textContent = showAll ? t("Show fewer") : t`Show all ${matches.length} tools`;
     toggle.setAttribute("aria-expanded", String(showAll));
   }
   search.addEventListener("input", (event) => {

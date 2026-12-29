@@ -263,7 +263,7 @@ function assertInsets(declarations, sides, what) {
 test("everything that touches a screen edge keeps clear of the notch and the home bar", () => {
   assertInsets(rule("css/base.css", "body"), ["left", "right"], "page");
   assertInsets(rule("css/base.css", ".sidebar", "max-width: 900px"), ["top"], "top bar");
-  assertInsets(rule("css/base.css", ".sidebar.is-menu-open .sidebar-drawer", "max-width: 900px"), ["top", "bottom"], "menu");
+  assertInsets(rule("css/base.css", ".sidebar-drawer[data-drawer-open]", "max-width: 900px"), ["top", "bottom", "left"], "menu");
   assertInsets(rule("css/base.css", ".main", "max-width: 900px"), ["bottom"], "page end");
   assertInsets(rule("css/pages/chat.css", ".main--chat"), ["bottom"], "composer in the console view");
   assertInsets(rule("css/pages/chat-focus.css", "[data-chat-focus] .main--chat"), ["top"], "focus view header");

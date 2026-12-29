@@ -52,7 +52,7 @@ cp config.example.yml config.yml   # 接続とフォルダを自分の環境に�
 | `crates/kotoyose-protocol` | API・Host・Child が共有する型 |
 | `crates/kotoyose-domain` | 設定、検証、権限のポリシー |
 | `assets/console` | Web 画面。素の ES modules で、ビルドは不要 |
-| `child-app`、`desktop-app` | Windows / Linux の Child、Windows のデスクトップアプリ |
+| `child-app`、`desktop-app`、`host-app` | Windows / Linux の Child、Windows のデスクトップアプリ、Windows の Host の見張り役 |
 
 ### 検査
 

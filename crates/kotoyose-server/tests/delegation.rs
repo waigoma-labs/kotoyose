@@ -1254,6 +1254,20 @@ async fn async_child_uses_its_alias_timeout_when_set() {
 }
 
 #[tokio::test]
+async fn async_child_follows_the_reply_limit_when_its_toolset_sets_none() {
+    let h = harness_with(|yaml| {
+        yaml.replace("  coding:\n", "  coding:\n    background: {auto_wake: 5}\n")
+            + "\nsettings: {turn_timeout_seconds: 86400}\n"
+    });
+    let parent = h.parent("parent", false);
+    h.start(&parent.caller(), named("worker", "go"))
+        .await
+        .unwrap();
+    until(|| !h.script.requests().is_empty()).await;
+    assert_eq!(h.script.requests()[0].timeout_seconds, 86400);
+}
+
+#[tokio::test]
 async fn toolset_timeout_minutes_changes_the_default() {
     let h = harness_with(|yaml| {
         yaml.replace(

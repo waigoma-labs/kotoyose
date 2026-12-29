@@ -4,6 +4,7 @@
 import { icon } from "../../components/icons.js";
 import { loadingState } from "../../components/states.js";
 import { el, preservingFocus } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { openingFocus } from "../../core/touch.js";
 import { SEND_KEY, shouldSubmitOnEnter } from "./enter-policy.js";
 import { DEFAULT_MEMO_KIND, MEMO_KINDS, MEMO_TEXT_MAX, memoSections, memoSummary } from "./memo-model.js";
@@ -39,11 +40,11 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
   let composing = false;
   let signature = null;
 
-  const addKind = kindSelect("Kind of new item", DEFAULT_MEMO_KIND);
+  const addKind = kindSelect(t("Kind of new item"), DEFAULT_MEMO_KIND);
   // A kind picked alone is nothing to lose; the text beside it is.
   addKind.setAttribute("data-unsaved", "own");
-  const addInput = textField("New memo item", {
-    placeholder: "Add an item",
+  const addInput = textField(t("New memo item"), {
+    placeholder: t("Add an item"),
     onkeydown: (event) => {
       if (event.key !== "Enter") return;
       event.preventDefault();
@@ -51,12 +52,12 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     },
   });
   const addButton = el("button", {
-    type: "button", class: "chat-quiet-icon chat-memo-add-button", title: "Add item", "aria-label": "Add item",
+    type: "button", class: "chat-quiet-icon chat-memo-add-button", title: t("Add item"), "aria-label": t("Add item"),
     onclick: () => add(),
   }, icon("plus"));
   const addError = el("div");
   // Not a <form>: Enter is handled above, and the composer stays the page's one form.
-  const addRow = el("div", { class: "chat-memo-add", role: "group", "aria-label": "Add to memo" }, addKind, addInput, addButton);
+  const addRow = el("div", { class: "chat-memo-add", role: "group", "aria-label": t("Add to memo") }, addKind, addInput, addButton);
   const list = el("div", { class: "chat-memo-list" });
   const node = el("div", { class: "chat-memo-body", tabindex: "-1" }, addRow, addError, list);
 
@@ -118,9 +119,9 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
 
   // ── editing ──
   function startEdit(item) {
-    const input = textField("Item text");
+    const input = textField(t("Item text"));
     input.value = item.text;
-    const select = kindSelect("Kind", item.kind);
+    const select = kindSelect(t("Kind"), item.kind);
     const editor = { item, input, select, node: null };
     input.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -143,8 +144,8 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
         closeEditor(item.id);
       },
     }, input, el("div", { class: "chat-memo-editor-actions" }, select,
-      el("button", { type: "button", class: "btn btn-sm btn-primary", onclick: () => save(item.id) }, "Save"),
-      el("button", { type: "button", class: "btn btn-sm", onclick: () => closeEditor(item.id) }, "Cancel")));
+      el("button", { type: "button", class: "btn btn-sm btn-primary", onclick: () => save(item.id) }, t("Save")),
+      el("button", { type: "button", class: "btn btn-sm", onclick: () => closeEditor(item.id) }, t("Cancel"))));
     editors.set(item.id, editor);
     render(true);
     input.focus();
@@ -168,7 +169,7 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     if (text !== editor.item.text) change.text = text;
     if (editor.select.value !== editor.item.kind) change.kind = editor.select.value;
     if (!text) {
-      errors.set(id, "Enter some text.");
+      errors.set(id, t("Enter some text."));
       render(true);
       return;
     }
@@ -204,7 +205,7 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     const editor = editors.get(item.id);
     const done = item.status === "done";
     const check = el("input", {
-      type: "checkbox", class: "chat-memo-check", "aria-label": `Done: ${item.text}`,
+      type: "checkbox", class: "chat-memo-check", "aria-label": t`Done: ${item.text}`,
       onchange: () => {
         const status = check.checked ? "done" : "open";
         return act(item.id, check, () => onUpdate(item.id, { status }));
@@ -212,18 +213,18 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     });
     check.checked = done;
     const remove = el("button", {
-      type: "button", class: "chat-quiet-icon chat-memo-delete", title: "Delete", "aria-label": `Delete: ${item.text}`,
+      type: "button", class: "chat-quiet-icon chat-memo-delete", title: t("Delete"), "aria-label": t`Delete: ${item.text}`,
       onclick: () => act(item.id, remove, () => onRemove(item.id)),
     }, icon("close"));
     const content = editor ? [editor.node] : [
-      el("button", { type: "button", class: "chat-memo-text", title: "Edit", onclick: () => startEdit(item) }, item.text),
-      item.author === "agent" ? el("span", { class: "chat-memo-author", title: "Written by the agent" }, "agent") : null,
+      el("button", { type: "button", class: "chat-memo-text", title: t("Edit"), onclick: () => startEdit(item) }, item.text),
+      item.author === "agent" ? el("span", { class: "chat-memo-author", title: t("Written by the agent") }, t("agent")) : null,
     ];
     const message = errors.get(item.id);
     return el("li", { class: "chat-memo-item", "data-focus-key": item.id, "data-status": item.status },
       removed ? null : el("label", { class: "chat-memo-tick" }, check),
       el("div", { class: "chat-memo-main" }, content,
-        removed ? el("p", { class: "hint" }, "This item was removed elsewhere.") : null,
+        removed ? el("p", { class: "hint" }, t("This item was removed elsewhere.")) : null,
         message ? memoError(message) : null),
       removed ? null : remove);
   }
@@ -235,12 +236,12 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
     const gone = [...editors.values()].map((editor) => editor.item)
       .filter((item) => !state.items.some((other) => other.id === item.id));
     const parts = [];
-    if (state.error) parts.push(memoError(`Could not load the memo: ${state.error}`));
+    if (state.error) parts.push(memoError(t`Could not load the memo: ${state.error}`));
     if (state.loading) parts.push(loadingState());
     else if (!state.available && !state.error) {
-      parts.push(el("p", { class: "hint chat-memo-empty" }, "The memo is available after the first message."));
+      parts.push(el("p", { class: "hint chat-memo-empty" }, t("The memo is available after the first message.")));
     } else if (state.available && !state.items.length) {
-      parts.push(el("p", { class: "hint chat-memo-empty" }, "Nothing in the memo yet."));
+      parts.push(el("p", { class: "hint chat-memo-empty" }, t("Nothing in the memo yet.")));
     }
     if (gone.length) parts.push(itemList(gone, { removed: true }));
     for (const group of groups) {
@@ -252,9 +253,9 @@ export function mountMemoPanel({ onAdd, onUpdate, onRemove, onClearDone }) {
       // The id "" is the list itself: its error sits by the button.
       const clear = el("button", {
         type: "button", class: "btn btn-sm chat-memo-clear", onclick: () => act("", clear, () => onClearDone()),
-      }, "Clear done");
+      }, t("Clear done"));
       const details = el("details", { class: "chat-memo-done", open: doneOpen },
-        el("summary", { class: "chat-memo-done-summary" }, `Done (${done.length})`),
+        el("summary", { class: "chat-memo-done-summary" }, t`Done (${done.length})`),
         itemList(done),
         clear,
         errors.has("") ? memoError(errors.get("")) : null);
@@ -310,13 +311,13 @@ export function mountMemoToggle({ onToggle }) {
   const button = el("button", {
     type: "button", class: "btn btn-sm chat-memo-toggle", "aria-controls": "chat-side-pane", "aria-expanded": "false",
     hidden: true, onclick: () => onToggle(button),
-  }, icon("list"), el("span", { class: "chat-memo-toggle-label" }, "Memo"), count);
+  }, icon("list"), el("span", { class: "chat-memo-toggle-label" }, t("Memo")), count);
   return {
     node: button,
     update(open) {
       button.hidden = open <= 0;
       count.textContent = String(open);
-      button.setAttribute("aria-label", `Memo, ${open} open`);
+      button.setAttribute("aria-label", t`Memo, ${open} open`);
     },
     setShowing: (showing) => button.setAttribute("aria-expanded", String(Boolean(showing))),
   };

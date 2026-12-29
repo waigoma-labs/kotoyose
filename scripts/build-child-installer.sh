@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Builds the Windows installer. It holds both roles, the Host and the Child, and Setup asks which one this PC gets.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -34,10 +35,11 @@ keep_stage=false
 trap 'if ! $keep_stage; then rm -rf -- "$stage"; fi' EXIT
 
 cargo_target="$root/child-app/target"
-build=("$cargo" build --locked --release --target "$target" --target-dir "$cargo_target" -p kotoyose-child-app -p kotoyose-desktop)
+build=("$cargo" build --locked --release --target "$target" --target-dir "$cargo_target"
+    --config profile.release.strip=true -p kotoyose-child-app -p kotoyose-desktop -p kotoyose-host -p kotoyose-server)
 "${build[@]}"
 mkdir -p "$stage/bin" "$stage/licenses"
-cp "$cargo_target/$target/release/"{kotoyose-child-app,kotoyose-child-background,kotoyose-desktop,kotoyose-desktop-launcher}.exe \
+cp "$cargo_target/$target/release/"{kotoyose-child-app,kotoyose-child-background,kotoyose-desktop,kotoyose-desktop-launcher,kotoyose-host,kotoyose-server}.exe \
     "$stage/bin/"
 python3 child-app/installer/check_relocations.py "$stage/bin/"*.exe
 x86_64-w64-mingw32-gcc -Os -s -Wall -Wextra -Werror -municode \
@@ -60,17 +62,17 @@ PY
 [[ -f $loader ]] || { echo "Missing WebView2Loader.dll: $loader" >&2; exit 1; }
 cp "$loader" "$stage/bin/WebView2Loader.dll"
 cp child-app/installer/WebView2-SDK-LICENSE.txt "$stage/licenses/WebView2-SDK-LICENSE.txt"
-python3 child-app/installer/rust_licenses.py "$stage" kotoyose-child-app kotoyose-desktop
+python3 child-app/installer/rust_licenses.py "$stage" kotoyose-child-app kotoyose-desktop kotoyose-host kotoyose-server
 
 : > "$stage/provider-repairs.nsh"
 
-cp child-app/installer/setup.nsi "$stage/setup.nsi"
+cp child-app/installer/{setup,strings}.ns[ih] "$stage/"
 cp child-app/installer/kotoyose.ico "$stage/kotoyose.ico"
 python3 child-app/installer/build_payload.py "$stage"
 
 if [[ -n "$dirty" ]]; then
     build_id=$(python3 child-app/installer/payload_fingerprint.py "$stage" "$build_id" \
-        bin licenses stop-child.exe provider-repairs.nsh setup.nsi kotoyose.ico)
+        bin licenses stop-child.exe provider-repairs.nsh setup.nsi strings.nsh kotoyose.ico)
 fi
 if $stage_only; then
     keep_stage=true
@@ -83,8 +85,9 @@ if ! command -v makensis >/dev/null; then
     exit 1
 fi
 
-name=KotoyoseChild-Setup-$version.exe
-makensis -V2 -INPUTCHARSET UTF8 "-DPAYLOAD=$stage" "-DOUTPUT=$stage/$name" \
+name=Kotoyose-Setup-$version.exe
+# -WX: a text that is missing in one language is only a warning otherwise.
+makensis -V2 -WX -INPUTCHARSET UTF8 "-DPAYLOAD=$stage" "-DOUTPUT=$stage/$name" \
     "-DPRODUCT_VERSION=$version" "-DFILE_VERSION=$file_version" "-DBUILD_ID=$build_id" "$stage/setup.nsi"
 (cd "$stage" && sha256sum "$name" > "$name.sha256")
 python3 child-app/installer/package_metadata.py "$stage" "$name" "$version" "$build_id"

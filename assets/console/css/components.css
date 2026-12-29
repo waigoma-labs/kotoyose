@@ -42,6 +42,7 @@
 .dot.positive { background: var(--positive); }
 .dot.warning { background: var(--warning); }
 .dot.negative { background: var(--negative); }
+.dot.scheduled { background: var(--scheduled); }
 .dot.ring-positive { background: transparent; border: 1.5px solid var(--positive); }
 .dot.ring-warning { background: transparent; border: 1.5px solid var(--warning); }
 
@@ -209,25 +210,6 @@
 /* Short number fields side by side: the box fits a number, not the card. */
 .form-numbers { display: flex; flex-wrap: wrap; gap: 16px 32px; }
 .form-numbers .input { width: 120px; }
-/* Settings: the models tried in order. Every row has the same columns, so pickers, connections and Remove line up. */
-.model-candidates { display: grid; gap: 8px; max-width: 760px; }
-.model-candidate {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-}
-.model-candidate > .btn-sm { grid-column: 3; grid-row: 1; }
-/* "Other…": the typed model id takes a line of its own under the picker. */
-.model-candidate > .model-select ~ .input-mono { grid-column: 1 / 3; grid-row: 2; }
-/* A phone: the model takes the whole line, with its connection and Remove below it. */
-@media (max-width: 640px) {
-  .model-candidate { grid-template-columns: minmax(0, 1fr) auto; }
-  .model-candidate + .model-candidate { margin-top: 12px; }
-  .model-candidate > .model-select,
-  .model-candidate > .model-select ~ .input-mono { grid-column: 1 / -1; grid-row: auto; }
-  .model-candidate > .model-select ~ .btn-sm { grid-column: 2; grid-row: auto; }
-}
 .form-actions { display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .form-actions-end { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .reasons { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 13px; }
@@ -1053,8 +1035,6 @@ p.card-body.muted {
   flex-wrap: wrap;
   margin-top: 12px;
 }
-.folder-dialog-foot > .path-picker-actions { display: block; margin-inline-end: auto; }
-.folder-dialog-foot > .path-picker-actions:empty { display: none; }
 .folder-dialog-foot .path-choose[hidden] { display: none; }
 .folder-dialog .path-picker-panel { padding: 0; border: 0; }
 .folder-dialog .path-picker-location { display: flex; align-items: center; gap: 4px; }
@@ -1101,8 +1081,17 @@ p.card-body.muted {
 .inline-row > .picker-button { flex: none; max-width: 50%; }
 .inline-row > .path-picker { flex: 1 1 0; min-width: 0; }
 .path-picker-nav,
-.path-picker-choice,
-.path-picker-actions { display: contents; }
+.path-picker-choice { display: contents; }
+/* Home, up and new folder: icons, named by their tooltips. */
+.path-entry.path-icon { justify-content: center; width: 30px; height: 30px; padding: 0; color: var(--text-2); }
+.path-entry.path-icon:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+.path-entry.path-icon:disabled { opacity: 0.35; }
+.path-new-folder { padding: 2px 0 6px; }
+.path-new-folder > .inline-form { display: flex; align-items: center; gap: 6px; }
+.path-new-folder .input { flex: 1 1 0; min-width: 0; }
+.path-new-folder .path-entry { flex: none; height: 32px; }
+.path-new-folder > .hint { margin: 4px 0 0; color: var(--negative); }
+.path-new-folder > .hint:empty { display: none; }
 .path-picker-rows { display: flex; flex-direction: column; gap: 2px; }
 
 .path-picker-entries {
@@ -1257,6 +1246,10 @@ p.card-body.muted {
 /* ── page / card / state components (js/components/page.js, card.js, states.js) ── */
 
 .page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* The one column of a page that reads from top to bottom (components/page.js `narrowPage`): its width and its place in the
+   middle are set only here. */
+.page-narrow { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 800px; min-width: 0; margin-inline: auto; }
+@media (max-width: 900px) { .page-narrow { gap: 16px; max-width: none; } }
 .page-stack { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .card-head:has(> .card-actions) { justify-content: flex-start; align-items: center; }
 .card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
@@ -1280,6 +1273,7 @@ p.card-body.muted {
 .error-state { padding: 10px 16px; }
 .state-line > .error-state { padding: 0; }
 .row-detail { padding: 0 16px 12px; min-width: 0; }
+p.row-detail { margin: 0; }
 .row-detail:empty { display: none; }
 .result-slot,
 .result-summary { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -1512,9 +1506,23 @@ p.card-body.muted {
 }
 .tag-chips { gap: 4px; }
 .unsaved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--warning);
   font-size: 12px;
 }
+.unsaved[hidden] { display: none; }
+.unsaved::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.connection-trial { display: grid; gap: 8px; justify-items: start; }
+.connection-trial:empty { display: none; }
+.connection-trial > .stack { width: 100%; }
 .item-list,
 .mcp-tool-list {
   display: flex;
@@ -1716,8 +1724,9 @@ p.card-body.muted {
 .page-head .btn:not(.btn-sm) { height: 28px; padding: 0 12px; font-size: 13px; }
 .page-head .btn-primary { background: transparent; color: var(--accent); border-color: rgba(63, 185, 166, 0.55); font-weight: 500; }
 .page-head .btn-primary:hover { background: rgba(63, 185, 166, 0.12); color: #6fd3c3; }
-.editor-actions .btn-primary { height: 28px; padding: 0 14px; font-size: 13px; }
-.editor-actions .btn-primary:disabled { background: transparent; border-color: var(--hairline); color: var(--text-3); opacity: 1; }
+.editor-actions .btn-primary { height: 30px; min-width: 72px; padding: 0 16px; border-radius: 8px; font-size: 13px; justify-content: center; }
+.editor-actions .btn-primary:disabled { background: var(--raised); border-color: transparent; color: var(--text-3); opacity: 1; }
+.editor-actions .btn-primary.is-saving { background: rgba(63, 185, 166, 0.16); color: var(--accent); }
 .settings-item-actions .btn,
 .btn-icon {
   justify-content: center;
@@ -1773,3 +1782,8 @@ p.card-body.muted {
 .account-popup .account-update { color: var(--accent); }
 .account-popup kbd { margin-left: auto; }
 .menu-note { padding: 4px 6px 6px; max-width: 320px; overflow-wrap: anywhere; }
+
+/* The code that a sign-in page shows, pasted back (pages/providers/login-ui.js). */
+.login-code { display: flex; gap: 8px; }
+.login-code > .input { flex: 1; min-width: 0; }
+.login-code > .btn { flex: none; }

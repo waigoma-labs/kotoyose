@@ -241,8 +241,8 @@ test("agents panel auto-opens on approval, forwards stop and approval decisions,
 
 test("narrow viewport opens the side pane as a modal drawer and closes on Escape", async () => {
   resetMocks();
-  const prevMatchMedia = globalThis.window.matchMedia;
-  globalThis.window.matchMedia = (q) => ({ matches: q.includes("640px") });
+  const prevMatchMedia = globalThis.matchMedia;
+  globalThis.matchMedia = (q) => ({ matches: q.includes("640px") });
   globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
 
   try {
@@ -272,14 +272,14 @@ test("narrow viewport opens the side pane as a modal drawer and closes on Escape
     assert.equal(document.activeElement, opener, "focus returns to the opener");
     cleanup();
   } finally {
-    globalThis.window.matchMedia = prevMatchMedia;
+    globalThis.matchMedia = prevMatchMedia;
   }
 });
 
 test("an open side pane on a desktop-to-narrow resize shows the modal backdrop and inerts the background", async () => {
   resetMocks();
   const win = globalThis.window;
-  const prevMatchMedia = win.matchMedia;
+  const prevMatchMedia = globalThis.matchMedia;
   const prevAdd = win.addEventListener;
   const prevRemove = win.removeEventListener;
   const resizeListeners = new Set();
@@ -287,7 +287,7 @@ test("an open side pane on a desktop-to-narrow resize shows the modal backdrop a
   win.removeEventListener = (name, cb) => { if (name === "resize") resizeListeners.delete(cb); };
   const fireResize = () => { for (const cb of [...resizeListeners]) cb({}); };
   let narrow = false;
-  win.matchMedia = (q) => ({ matches: narrow && q.includes("640px") });
+  globalThis.matchMedia = (q) => ({ matches: narrow && q.includes("640px") });
   globalThis.localStorage.setItem("kotoyose.chat.sidePane.open", "1");
 
   let cleanup = null;
@@ -320,7 +320,7 @@ test("an open side pane on a desktop-to-narrow resize shows the modal backdrop a
     assert.equal(resizeListeners.size, 0, "Resize listener must be removed on cleanup");
   } finally {
     cleanup?.();
-    win.matchMedia = prevMatchMedia;
+    globalThis.matchMedia = prevMatchMedia;
     win.addEventListener = prevAdd;
     win.removeEventListener = prevRemove;
   }

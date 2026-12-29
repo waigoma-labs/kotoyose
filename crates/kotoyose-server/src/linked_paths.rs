@@ -25,7 +25,7 @@ fn resolve(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = kotoyose_runtime::home::user_home();
     let mut denied: Vec<PathBuf> = ["/proc", "/sys", "/dev"]
         .into_iter()
         .map(PathBuf::from)
@@ -49,6 +49,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
                 .map(|p| home.join(p)),
         );
     }
+    denied.extend(kotoyose_runtime::home::state_dir());
     for name in ["KOTOYOSE_MASTER_KEY_FILE", "KOTOYOSE_SECRETS_PATH"] {
         if let Some(path) = std::env::var_os(name).filter(|v| !v.is_empty()) {
             let path = std::path::absolute(PathBuf::from(path)).map_err(|_| {
@@ -82,7 +83,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
     }
     denied.push(PathBuf::from("secrets.json"));
     let resolved = validate_against(path, &denied)?;
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = kotoyose_runtime::home::user_home() {
         for cli in kotoyose_runtime::isolation::CLI_DIRECTORIES {
             let root = resolve(&home.join(cli)).map_err(|_| {
                 AppError::new(
@@ -104,7 +105,7 @@ pub(crate) fn validate(path: &Path) -> Result<PathBuf, AppError> {
             }
         }
     }
-    Ok(resolved)
+    Ok(kotoyose_runtime::paths::simplified(resolved))
 }
 
 fn validate_against(path: &Path, denied: &[PathBuf]) -> Result<PathBuf, AppError> {

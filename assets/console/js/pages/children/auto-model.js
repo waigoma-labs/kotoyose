@@ -1,5 +1,7 @@
 // Children: the view model of "Auto setup" (the connections and place the host created for a child). No DOM here.
 
+import { t } from "../../core/i18n.js";
+
 // Kinds that only say the usual thing happened; they are left out of the notes list.
 const ROUTINE_NOTE_KINDS = new Set(["created", "place_created"]);
 
@@ -8,24 +10,24 @@ const DISMISSED_NOTE_KINDS = new Set(["dismissed", "place_dismissed"]);
 
 // Short labels for the kinds shown in the notes list. Unknown kinds fall back to the kind itself.
 const NOTE_LABELS = {
-  exists: "Already exists",
-  place_exists: "Place already exists",
-  dismissed: "Not recreated",
-  place_dismissed: "Place not recreated",
-  removal_pending: "Removal pending",
-  removed: "Removed",
-  place_removed: "Place removed",
-  kept_edited: "Kept (edited)",
-  place_kept_edited: "Place kept (edited)",
-  kept_referenced: "Kept (in use)",
-  place_kept_referenced: "Place kept (in use)",
-  kept_compose_alias: "Kept (compose alias)",
-  place_folders: "Place folders updated",
-  rejected: "Not changed",
-  unknown_adapter: "Unknown adapter",
-  invalid_child_name: "Invalid name",
-  place_no_roots: "No workspace roots",
-  place_invalid_roots: "Invalid workspace roots",
+  exists: t("Already exists"),
+  place_exists: t("Place already exists"),
+  dismissed: t("Not recreated"),
+  place_dismissed: t("Place not recreated"),
+  removal_pending: t("Removal pending"),
+  removed: t("Removed"),
+  place_removed: t("Place removed"),
+  kept_edited: t("Kept (edited)"),
+  place_kept_edited: t("Place kept (edited)"),
+  kept_referenced: t("Kept (in use)"),
+  place_kept_referenced: t("Place kept (in use)"),
+  kept_compose_alias: t("Kept (compose alias)"),
+  place_folders: t("Place folders updated"),
+  rejected: t("Not changed"),
+  unknown_adapter: t("Unknown adapter"),
+  invalid_child_name: t("Invalid name"),
+  place_no_roots: t("No workspace roots"),
+  place_invalid_roots: t("Invalid workspace roots"),
 };
 
 /** The connections the host created, as `{ name, provider }` sorted by name. */
@@ -70,5 +72,5 @@ export function visibleNotes(auto, { hideDismissed = false } = {}) {
 
 /** The short label of a note kind (the kind itself when it is not known). */
 export function noteLabel(kind) {
-  return NOTE_LABELS[kind] || String(kind || "Note");
+  return NOTE_LABELS[kind] || String(kind || t("Note"));
 }

@@ -4,6 +4,7 @@
 // 運ぶ側 (file-uploads.js) は出来事を流すだけで、状態の移り方はここで決める。Child への転送やアプリからの
 // 直接渡しは、同じ出来事を流す運び方を足せばよい。
 
+import { t } from "../../core/i18n.js";
 import { machineOf } from "./selection/folder-model.js";
 
 export const PHASE = Object.freeze({ uploading: "uploading", delivering: "delivering", ready: "ready", failed: "failed" });
@@ -78,8 +79,8 @@ export function percent(state) {
 
 // ---- 失敗の扱い ----
 
-export const GONE_TEXT = "This upload is no longer available on the Host. Attach the file again.";
-export const PROXY_TEXT = "A proxy in front of the Host refused this upload (413). Raise its request body limit to at least 5 MB.";
+export const GONE_TEXT = t("This upload is no longer available on the Host. Attach the file again.");
+export const PROXY_TEXT = t("A proxy in front of the Host refused this upload (413). Raise its request body limit to at least 5 MB.");
 
 /**
  * upload の API の失敗を、次の動きにする。
@@ -99,7 +100,7 @@ export function uploadFailure(error, started) {
   if (status === 0) return { action: "network", message: error.message };
   // Host の上限には JSON の `detail` がある。無い 413 は、手前のプロキシが断ったと考えられる。
   if (status === 413 && typeof error.data?.detail !== "string") return { action: "failed", message: PROXY_TEXT };
-  return { action: "failed", message: error?.message || "Upload failed" };
+  return { action: "failed", message: error?.message || t("Upload failed") };
 }
 
 /** 送信済みのファイルの札 (履歴から戻したもの)。手元に File は無く、取り消しもしない。 */
@@ -123,11 +124,11 @@ export function uploadTarget(selection, catalog) {
 }
 
 export const REFUSAL = Object.freeze({
-  noTools: "This model cannot read files. Choose a model that runs tools.",
-  consentNeeded: "This model may use your data for training. Allow folder sharing for this model to send files.",
-  filesConsentNeeded: "This model may use your data for training. Allow sharing the attached files with it to send them.",
-  consentUnavailable: "This model may use your data for training, and this connection cannot take your consent. Choose another model to send files.",
-  chooseFolder: "Choose a folder to share with this model. Files are sent only with that consent.",
+  noTools: t("This model cannot read files. Choose a model that runs tools."),
+  consentNeeded: t("This model may use your data for training. Allow folder sharing for this model to send files."),
+  filesConsentNeeded: t("This model may use your data for training. Allow sharing the attached files with it to send them."),
+  consentUnavailable: t("This model may use your data for training, and this connection cannot take your consent. Choose another model to send files."),
+  chooseFolder: t("Choose a folder to share with this model. Files are sent only with that consent."),
 });
 
 /**
@@ -149,7 +150,7 @@ export function fileRefusal(traits, { onHost, consent, hasFolder }) {
 }
 
 /** この会話で前に送ったファイルがあるときの、同意の帯の注意書き。 */
-export const EARLIER_FILES_NOTE = "With your consent this model can also read files sent earlier in this conversation.";
+export const EARLIER_FILES_NOTE = t("With your consent this model can also read files sent earlier in this conversation.");
 
 /** 会話の Child のファイルを読ませるには同意が要る、と Host が断った文か (`chat_files.rs` の `ChildHistory`)。 */
 export const isHistoryRefusal = (message) => typeof message === "string"
@@ -162,15 +163,15 @@ export const needsReattach = (reason) => reason === "gone" || reason === "replac
 export const childName = (machine) => /^child:(.+)$/.exec(machine ?? "")?.[1] ?? null;
 
 /** 同意して渡すときの、同意の帯の注意書き。 */
-export const CONSENT_FILES_NOTE = "With this consent the model cannot run commands, so it cannot unzip or convert the files.";
+export const CONSENT_FILES_NOTE = t("With this consent the model cannot run commands, so it cannot unzip or convert the files.");
 
 // ---- 札 ----
 
 /** 送り先の機械が変わったか (どちらかが分からなければ false)。 */
 export const movedAway = (state, machine) => Boolean(state.machine && machine && state.machine !== machine);
 
-export const VIA_HOST_TEXT = "Sent through the Host";
-export const VIA_HOST_TITLE = "Direct transfer was not available, so this file goes through the Host.";
+export const VIA_HOST_TEXT = t("Sent through the Host");
+export const VIA_HOST_TITLE = t("Direct transfer was not available, so this file goes through the Host.");
 
 /** 直接渡しから Host 経由に切り替えた札の注記 (失敗の文があるときは出さず、失敗の文を優先する)。 */
 export const viaHostNote = (state, viaHost) => (viaHost === true && state.phase !== PHASE.failed ? VIA_HOST_TEXT : "");
@@ -185,12 +186,12 @@ export const viaHostNote = (state, viaHost) => (viaHost === true && state.phase 
 export function fileCard(state, { machine, hasSource, refusal = "" }) {
   const card = { status: "", reason: "", action: "", progress: null };
   const again = hasSource ? "reattach" : "";
-  const removeAndAttach = hasSource ? "" : " Remove it and attach the file again.";
+  const removeAndAttach = hasSource ? "" : t(" Remove it and attach the file again.");
   // ボタンが同じ言葉を出すので、状態の文はボタンが無いときだけ。
   if (movedAway(state, machine)) {
     return {
-      ...card, status: again ? "" : "Attach again", action: again,
-      reason: `This file was attached for another machine.${removeAndAttach}`,
+      ...card, status: again ? "" : t("Attach again"), action: again,
+      reason: t`This file was attached for another machine.${removeAndAttach}`,
     };
   }
   if (state.phase === PHASE.ready) return { ...card, reason: refusal };
@@ -198,14 +199,14 @@ export function fileCard(state, { machine, hasSource, refusal = "" }) {
     const { kind, message } = state.failure;
     // 転送のやり直しは Host が持つ実体からなので、手元に File が無くても押せる。
     const action = kind === "deliver" ? "retry" : !hasSource ? "" : kind === "gone" ? "reattach" : "retry";
-    const gone = action ? "" : "Attach again";
-    return { ...card, status: kind === "gone" ? gone : "Failed", reason: message, action };
+    const gone = action ? "" : t("Attach again");
+    return { ...card, status: kind === "gone" ? gone : t("Failed"), reason: message, action };
   }
   const child = childName(state.machine);
-  const verb = state.phase !== PHASE.delivering ? "Uploading" : child ? `Sending to ${child}…` : "Sending";
+  const verb = state.phase !== PHASE.delivering ? t("Uploading") : child ? t`Sending to ${child}…` : t("Sending");
   return {
     ...card,
-    status: state.waiting ? "Waiting…" : `${verb} ${percent(state)}%`,
+    status: state.waiting ? t("Waiting…") : `${verb} ${percent(state)}%`,
     progress: percent(state),
   };
 }
@@ -217,7 +218,7 @@ export const fileItems = (attachments) => attachments.filter((item) => item.kind
 export const fileIds = (attachments) => fileItems(attachments).map((item) => {
   const { id } = item.upload.state;
   // id の無い札を黙って落とすと、ファイルが抜けたまま届く。
-  if (!id) throw new Error(`${item.name} has not finished uploading.`);
+  if (!id) throw new Error(t`${item.name} has not finished uploading.`);
   return id;
 });
 
@@ -229,19 +230,19 @@ export const fileIds = (attachments) => fileItems(attachments).map((item) => {
 export function filesBlockedReason(attachments, { machine, refusal }) {
   const files = fileItems(attachments);
   if (!files.length) return "";
-  if (files.length > MAX_FILES_PER_MESSAGE) return `a message can carry at most ${MAX_FILES_PER_MESSAGE} files`;
-  if (refusal) return "the selected model cannot take these files";
+  if (files.length > MAX_FILES_PER_MESSAGE) return t`a message can carry at most ${MAX_FILES_PER_MESSAGE} files`;
+  if (refusal) return t("the selected model cannot take these files");
   const states = files.map((item) => item.upload.state);
-  if (states.some((state) => movedAway(state, machine))) return "a file needs to be attached again";
-  if (states.some((state) => state.phase === PHASE.failed)) return "a file could not be attached";
-  if (states.some((state) => state.phase !== PHASE.ready)) return "a file is still uploading";
+  if (states.some((state) => movedAway(state, machine))) return t("a file needs to be attached again");
+  if (states.some((state) => state.phase === PHASE.failed)) return t("a file could not be attached");
+  if (states.some((state) => state.phase !== PHASE.ready)) return t("a file is still uploading");
   return "";
 }
 
 // ---- 送った後 ----
 
-export const UNCONFIRMED_TEXT = "Could not confirm whether the Host received this message. Check the conversation before sending it again.";
-export const SEND_CHANGED_TEXT = "The model or the attached files changed while the new conversation was being prepared. Nothing was sent. Check them and send again.";
+export const UNCONFIRMED_TEXT = t("Could not confirm whether the Host received this message. Check the conversation before sending it again.");
+export const SEND_CHANGED_TEXT = t("The model or the attached files changed while the new conversation was being prepared. Nothing was sent. Check them and send again.");
 
 /**
  * Host が断ったと言える失敗か。応答の無い失敗 (status 0) と、手前のプロキシの 502 / 504 (JSON が無い) は、

@@ -514,7 +514,11 @@ pub(super) async fn secret_guard(
     if state.auth.auth_disabled() {
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "secret store disabled: admin basic auth is disabled (set KOTOYOSE_TOKEN)",
+            if state.settings_file.is_some() {
+                "Set a password first, in Settings > Secrets."
+            } else {
+                "secret store disabled: admin basic auth is disabled (set KOTOYOSE_TOKEN)"
+            },
         ));
     }
     let guard = state.secrets.read().await;

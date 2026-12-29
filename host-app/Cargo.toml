@@ -1,0 +1,33 @@
+[package]
+name = "kotoyose-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Windows の Host の見張り役。タスクバー右端に常駐し、kotoyose-server を動かし続ける"
+
+[lib]
+name = "kotoyose_host"
+
+[[bin]]
+name = "kotoyose-host"
+path = "src/main.rs"
+
+[dependencies]
+kotoyose-runtime = { path = "../crates/kotoyose-runtime" }
+
+[target.'cfg(windows)'.dependencies]
+anyhow.workspace = true
+kotoyose-tray = { path = "../crates/kotoyose-tray" }
+tray-icon = { version = "0.26.1", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+winresource = "0.1.34"

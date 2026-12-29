@@ -1,5 +1,6 @@
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { confirmButton } from "../../components/confirm.js";
 import { errorLine, errorState } from "../../components/states.js";
@@ -10,10 +11,10 @@ export function declarationCatalogNotices(catalog) {
   return [
     catalog?.error ? errorState(catalog.error) : null,
     warnings.length ? el("div", { class: "error", role: "status" },
-      el("h3", {}, "Configuration warnings"),
+      el("h3", {}, t("Configuration warnings")),
       el("ul", {}, warnings.map((warning) => el("li", {}, warning))),
-      el("p", {}, "Review skipped entries and configuration advisories listed above. After editing config.yml, use ",
-        el("a", { href: "#/settings/advanced" }, "Reload config.yml in Settings › Advanced"), ".")) : null,
+      el("p", {}, t("Review skipped entries and configuration advisories listed above. After editing config.yml, use "),
+        el("a", { href: "#/settings/advanced" }, t("Reload config.yml in Settings › Advanced")), t("."))) : null,
   ].filter(Boolean);
 }
 
@@ -45,12 +46,12 @@ export function declarationRows(catalog, {
     const installerSource = item.platforms?.some((p) => p.has_official) ? item : declaration;
     const hasOfficial = Boolean(summary.officialInstallers.length || installerSource.platforms?.some((p) => p.has_official));
     const outdated = preset && !preset.up_to_date;
-    const state = invalid ? "Invalid" : installed ? (outdated ? "Update available" : "Offered") : "Preset";
+    const state = invalid ? t("Invalid") : installed ? (outdated ? t("Update available") : t("Offered")) : t("Preset");
     const tone = invalid ? "negative" : installed ? (outdated ? "warning" : "positive") : "";
     const publisher = item.publisher || summary.publisher;
     const version = active?.version || item.version || item.platforms?.[0]?.version || active?.platforms?.[0]?.version || "";
     const installation = installationLabel(summary.officialInstallers.length ? declaration : installerSource, version);
-    const source = hasOfficial || version === "official" ? installation : ["Custom", installation].filter(Boolean).join(" · ");
+    const source = hasOfficial || version === "official" ? installation : [t("Custom"), installation].filter(Boolean).join(" · ");
     const meta = [publisher, source].filter(Boolean).join(" · ");
     const main = el("div", { class: "decl-main candidate-info" },
       el("div", { class: "candidate-title" }, el("span", { class: "row-title" }, name(item) || summary.title),
@@ -58,22 +59,22 @@ export function declarationRows(catalog, {
         meta ? el("span", { class: "small muted" }, meta) : null),
       el("div", { class: "chips" }, (item.platforms || []).map((p) => el("span", { class: "chip" }, `${p.platform} · ${p.max_capability}`))));
     let details;
-    if (invalid) main.append(el("p", { class: "error" }, `Invalid: ${declaration.reason}`));
+    if (invalid) main.append(el("p", { class: "error" }, t`Invalid: ${declaration.reason}`));
     else if (active || hasOfficial) {
-      details = el("details", { class: "decl-details" }, el("summary", {}, "Technical details"),
+      details = el("details", { class: "decl-details" }, el("summary", {}, t("Technical details")),
         el("p", { class: "mono small" }, summary.sha256));
-      for (const [heading, entries] of [["Official installers", summary.officialInstallers],
-        ["Commands", summary.commands], ["Artifacts", summary.artifacts]]) {
+      for (const [heading, entries] of [[t("Official installers"), summary.officialInstallers],
+        [t("Commands"), summary.commands], [t("Artifacts"), summary.artifacts]]) {
         if (entries.length) details.append(el("h4", {}, heading), el("ul", {}, entries.map((entry) => el("li", {}, entry))));
       }
       main.append(details);
     }
     const article = el("article", { class: "decl-item candidate-item" });
     const actions = el("div", { class: "candidate-actions" });
-    if (preset && (!installed || outdated) && onOffer) actions.append(action(installed ? "Update preset" : "Offer to children", () => onOffer(item.id), "btn-primary"));
+    if (preset && (!installed || outdated) && onOffer) actions.append(action(installed ? t("Update preset") : t("Offer to children"), () => onOffer(item.id), "btn-primary"));
     if (active && !invalid) actions.append(el("a", {
       class: "btn btn-sm", href: declarationEditorHash(active.id),
-    }, "Edit"));
+    }, t("Edit")));
     const hasPinnedArtifacts = Boolean(summary.artifacts.length || declaration.platforms?.some((p) =>
       p.has_pinned || (p.version && p.version !== "official")));
     if (!invalid && onBump && hasPinnedArtifacts && (!hasOfficial || active)) {
@@ -85,31 +86,31 @@ export function declarationRows(catalog, {
         onclick: async () => {
           preview.disabled = update.disabled = true;
           status.className = "";
-          status.textContent = "Fetching artifacts & computing SHA-256…";
+          status.textContent = t("Fetching artifacts & computing SHA-256…");
           try {
             await onBump(item.id, input.value.trim(), apply);
-            status.textContent = apply ? "Provider version updated." : "Version fetched. Preview JSON in the editor.";
+            status.textContent = apply ? t("Provider version updated.") : t("Version fetched. Preview JSON in the editor.");
           } catch (error) {
             status.className = "error";
             status.textContent = error.message || String(error);
           } finally { preview.disabled = update.disabled = false; }
         },
       }, label);
-      const preview = submit("Fetch & preview JSON", false);
-      const update = submit("Fetch & update", true);
+      const preview = submit(t("Fetch & preview JSON"), false);
+      const update = submit(t("Fetch & update"), true);
       const drawer = el("div", { class: "probe-box decl-bump", hidden: true },
-        el("label", { class: "field" }, el("span", { class: "field-label" }, "New version"), input),
-        el("p", { class: "hint" }, "Fetches each platform artifact from declared download hosts, computes SHA-256 automatically, and validates."),
+        el("label", { class: "field" }, el("span", { class: "field-label" }, t("New version")), input),
+        el("p", { class: "hint" }, t("Fetches each platform artifact from declared download hosts, computes SHA-256 automatically, and validates.")),
         status, el("div", { class: "form-actions" }, preview, update));
       const toggleDrawer = () => { drawer.hidden = !drawer.hidden; };
-      if (hasOfficial) details.append(action("Bump pinned version", toggleDrawer), drawer);
+      if (hasOfficial) details.append(action(t("Bump pinned version"), toggleDrawer), drawer);
       else {
         main.append(drawer);
-        actions.append(action("Bump version", toggleDrawer));
+        actions.append(action(t("Bump version"), toggleDrawer));
       }
     }
     if (installed && onRemove) actions.append(confirmButton({
-      label: "Stop offering",
+      label: t("Stop offering"),
       className: "btn btn-sm btn-quiet-danger",
       onConfirm: () => onRemove(active?.filename || item.id),
       onStatus: (text) => { if (text) list.append(errorLine(text)); },
@@ -131,15 +132,15 @@ export function offeredDeclarations(catalog, { matches, name, onChange, onPrevie
     section.hidden = !bundled.length && !declarations.length;
     section.replaceChildren();
     if (section.hidden) return;
-    section.append(el("h3", { class: "sub-title" }, "Offered to children"),
-      el("p", { class: "hint" }, "Each child owner approves and installs offered providers locally."),
+    section.append(el("h3", { class: "sub-title" }, t("Offered to children")),
+      el("p", { class: "hint" }, t("Each child owner approves and installs offered providers locally.")),
       declarationRows({ bundled, declarations }, {
         name,
-        onOffer: async (id) => apply(await api.installBundledProviderDeclaration(id), "Provider offered to children."),
-        onRemove: async (id) => apply(await api.deleteProviderDeclaration(id), "Declaration removed."),
+        onOffer: async (id) => apply(await api.installBundledProviderDeclaration(id), t("Provider offered to children.")),
+        onRemove: async (id) => apply(await api.deleteProviderDeclaration(id), t("Declaration removed.")),
         onBump: async (id, version, applyVersion) => {
           const result = await api.bumpProviderDeclarationVersion(id, { version, apply: applyVersion });
-          if (applyVersion) apply(result.catalog, "Provider version updated and offered to children.");
+          if (applyVersion) apply(result.catalog, t("Provider version updated and offered to children."));
           else if (section.isConnected) onPreview(id, result.document);
         },
       }));

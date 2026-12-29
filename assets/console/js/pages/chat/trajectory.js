@@ -5,6 +5,7 @@ import { dot, statusTone } from "../../components/badge.js";
 import { errorLine, notice } from "../../components/states.js";
 import { el } from "../../core/dom.js";
 import { clockLabel, count, durationLabel, timeLabel, tokenPair } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 import { toEpochMs } from "./chat-metrics.js";
 import { OLDER_NOT_LOADED } from "./history-paging.js";
 import {
@@ -40,22 +41,22 @@ function extractRawPayload(raw) {
 
 function summarizeThinking(text) {
   const trimmed = String(text || "").trim().replace(/\s+/g, " ");
-  if (!trimmed) return "Thinking";
+  if (!trimmed) return t("Thinking");
   return trimmed.length > 96 ? `${trimmed.slice(0, 95)}…` : trimmed;
 }
 
 function summarizeUsage(u) {
-  if (!u) return "Usage";
+  if (!u) return t("Usage");
   const parts = [];
   if (u.prompt_tokens != null || u.completion_tokens != null) {
     parts.push(tokenPair(u.prompt_tokens, u.completion_tokens));
   }
   if (u.context_tokens != null && u.context_window != null) {
-    parts.push(`ctx ${count(u.context_tokens)} / ${count(u.context_window)}`);
+    parts.push(t`ctx ${count(u.context_tokens)} / ${count(u.context_window)}`);
   } else if (u.context_tokens != null) {
-    parts.push(`ctx ${count(u.context_tokens)}`);
+    parts.push(t`ctx ${count(u.context_tokens)}`);
   }
-  return parts.join(" · ") || "Usage";
+  return parts.join(" · ") || t("Usage");
 }
 
 function summarizeToolRowTitle(toolEntry, fallbackKind) {
@@ -72,10 +73,10 @@ function summarizeEventTitle(kind, payload, toolEntry) {
     return summarizeToolRowTitle(toolEntry, kind);
   }
   if (kind === "thinking") return summarizeThinking(payload?.text);
-  if (kind === "permission_request") return payload?.title || payload?.tool_kind || "Approval requested";
+  if (kind === "permission_request") return payload?.title || payload?.tool_kind || t("Approval requested");
   if (kind === "usage") return summarizeUsage(payload);
   if (kind === TURN_STATUS.STOPPED) return TURN_STATUS_META[TURN_STATUS.STOPPED].label;
-  if (kind === "error") return payload?.message || payload?.error || "Error";
+  if (kind === "error") return payload?.message || payload?.error || t("Error");
   // A warning keeps the turn going, so its row is one line of its message, not an error.
   if (kind === "warning") return warningLine(payload?.message);
   return payload?.title || payload?.summary || kind || "event";
@@ -215,11 +216,11 @@ export function buildTurnTrajectoryRows(summary, turnIndex, turnOffset = 0) {
 function renderUsageGrid(usage) {
   if (!usage) return el("span", { class: "muted" }, "—");
   const fields = [
-    ["Prompt", usage.prompt_tokens != null ? count(usage.prompt_tokens) : null],
-    ["Completion", usage.completion_tokens != null ? count(usage.completion_tokens) : null],
-    ["Cache read", usage.cache_read_tokens != null ? count(usage.cache_read_tokens) : null],
-    ["Cache write", usage.cache_write_tokens != null ? count(usage.cache_write_tokens) : null],
-    ["Context", usage.context_tokens != null && usage.context_window != null
+    [t("Prompt"), usage.prompt_tokens != null ? count(usage.prompt_tokens) : null],
+    [t("Completion"), usage.completion_tokens != null ? count(usage.completion_tokens) : null],
+    [t("Cache read"), usage.cache_read_tokens != null ? count(usage.cache_read_tokens) : null],
+    [t("Cache write"), usage.cache_write_tokens != null ? count(usage.cache_write_tokens) : null],
+    [t("Context"), usage.context_tokens != null && usage.context_window != null
       ? `${count(usage.context_tokens)} / ${count(usage.context_window)}`
       : (usage.context_tokens != null ? `${count(usage.context_tokens)} / —` : null)],
   ].filter(([, val]) => val !== null);
@@ -231,17 +232,17 @@ function renderUsageGrid(usage) {
 
 const INSPECTOR_BODY_RENDERERS = Object.freeze({
   thinking: (row) => el("div", { class: "chat-tool-section" },
-    el("div", { class: "chat-tool-label small muted" }, "Thinking"),
+    el("div", { class: "chat-tool-label small muted" }, t("Thinking")),
     el("pre", { class: "chat-tool-pre" }, row.raw?.text || "")),
   usage: (row) => el("div", { class: "chat-tool-section" },
-    el("div", { class: "chat-tool-label small muted" }, "Usage"),
+    el("div", { class: "chat-tool-label small muted" }, t("Usage")),
     renderUsageGrid(row.raw)),
   permission_request: (row) => el("div", { class: "chat-tool-section" },
-    el("div", { class: "chat-tool-label small muted" }, "Approval request"),
+    el("div", { class: "chat-tool-label small muted" }, t("Approval request")),
     el("pre", { class: "chat-tool-pre mono" }, JSON.stringify(row.raw || {}, null, 2))),
   [TURN_STATUS.STOPPED]: () => el("p", { class: "muted small" }, TURN_STATUS_META[TURN_STATUS.STOPPED].label),
-  error: (row) => errorLine(row.raw?.message || row.title || "Turn error"),
-  warning: (row) => notice(row.raw?.message || row.title || "Warning"),
+  error: (row) => errorLine(row.raw?.message || row.title || t("Turn error")),
+  warning: (row) => notice(row.raw?.message || row.title || t("Warning")),
 });
 
 /** The inspector body for one row: the tool detail, or the renderer for its kind. Exported for tests. */
@@ -258,12 +259,12 @@ function formatTurnUsageSummary(usage) {
     parts.push(tokenPair(usage.prompt_tokens, usage.completion_tokens));
   }
   if (usage.cache_read_tokens != null) {
-    parts.push(`cache read ${count(usage.cache_read_tokens)}`);
+    parts.push(t`cache read ${count(usage.cache_read_tokens)}`);
   }
   if (usage.context_tokens != null && usage.context_window != null) {
-    parts.push(`ctx ${count(usage.context_tokens)}/${count(usage.context_window)}`);
+    parts.push(t`ctx ${count(usage.context_tokens)}/${count(usage.context_window)}`);
   } else if (usage.context_tokens != null) {
-    parts.push(`ctx ${count(usage.context_tokens)}`);
+    parts.push(t`ctx ${count(usage.context_tokens)}`);
   }
   return parts.join(" · ") || "—";
 }
@@ -272,7 +273,7 @@ function buildInspectorContent(row, onClose) {
   const closeBtn = el("button", {
     type: "button",
     class: "btn btn-sm chat-traj-close",
-    "aria-label": "Close inspector",
+    "aria-label": t("Close inspector"),
   }, "×");
   closeBtn.addEventListener("click", onClose);
 
@@ -282,12 +283,12 @@ function buildInspectorContent(row, onClose) {
     : null;
 
   const metaPairs = [
-    ["Turn", `Turn ${row.turnNumber}${row.turnModel ? ` · ${row.turnModel}` : ""}`],
-    ["Timestamp", row.timestamp ? `${timeLabel(row.timestamp)} (${clockLabel(row.timestamp)})` : "—"],
-    row.durationMs !== null ? ["Duration", durationLabel(row.durationMs)] : null,
-    statusText ? ["Status", statusText] : null,
-    exitCode !== null ? ["Exit code", String(exitCode)] : null,
-    row.kind !== "usage" ? ["Turn usage", formatTurnUsageSummary(row.turnUsage)] : null,
+    [t("Turn"), t`Turn ${row.turnNumber}${row.turnModel ? ` · ${row.turnModel}` : ""}`],
+    [t("Timestamp"), row.timestamp ? `${timeLabel(row.timestamp)} (${clockLabel(row.timestamp)})` : "—"],
+    row.durationMs !== null ? [t("Duration"), durationLabel(row.durationMs)] : null,
+    statusText ? [t("Status"), statusText] : null,
+    exitCode !== null ? [t("Exit code"), String(exitCode)] : null,
+    row.kind !== "usage" ? [t("Turn usage"), formatTurnUsageSummary(row.turnUsage)] : null,
   ].filter(Boolean);
 
   const detailBody = inspectorBody(row);
@@ -300,7 +301,7 @@ function buildInspectorContent(row, onClose) {
       closeBtn),
     el("dl", { class: "kv chat-traj-kv" },
       metaPairs.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { class: "mono" }, v)])),
-    detailBody || el("p", { class: "hint" }, "No additional payload for this event."),
+    detailBody || el("p", { class: "hint" }, t("No additional payload for this event.")),
   ];
 }
 
@@ -349,12 +350,12 @@ export function mountTrajectory() {
   const olderNote = el("p", { class: "hint chat-traj-older" }, OLDER_NOT_LOADED);
 
   const columnsHead = el("div", { class: "chat-traj-cols small muted", "aria-hidden": "true" },
-    el("span", { class: "chat-traj-col-kind" }, "Kind"),
-    el("span", { class: "chat-traj-col-title" }, "Title / Summary"));
+    el("span", { class: "chat-traj-col-kind" }, t("Kind")),
+    el("span", { class: "chat-traj-col-title" }, t("Title / Summary")));
   const listPane = el("div", { class: "chat-traj-list" });
   const inspector = el("aside", {
     class: "chat-traj-inspector",
-    "aria-label": "Event inspector",
+    "aria-label": t("Event inspector"),
     hidden: true,
   });
   const node = el("div", { class: "chat-traj" }, listPane, inspector);
@@ -394,7 +395,7 @@ export function mountTrajectory() {
     const numEl = el("span", { class: "chat-traj-turn-num" });
     const header = el("div", { class: "chat-traj-turn-head" }, numEl, headerMetaEl);
     const rowsWrap = el("div", { class: "chat-traj-rows" });
-    const emptyEl = el("p", { class: "hint chat-traj-empty-turn", hidden: true }, "No recorded events for this turn.");
+    const emptyEl = el("p", { class: "hint chat-traj-empty-turn", hidden: true }, t("No recorded events for this turn."));
     const section = el("section", { class: "chat-traj-group" }, header, rowsWrap, emptyEl);
     const group = {
       section,
@@ -427,8 +428,8 @@ export function mountTrajectory() {
       if (!showingEmpty) {
         showingEmpty = true;
         listPane.replaceChildren(el("div", { class: "chat-empty" },
-          el("h2", { class: "chat-empty-title" }, "No trajectory yet"),
-          el("p", { class: "muted" }, "Events from each turn appear here as the agent works.")));
+          el("h2", { class: "chat-empty-title" }, t("No trajectory yet")),
+          el("p", { class: "muted" }, t("Events from each turn appear here as the agent works."))));
       }
       return;
     }
@@ -452,7 +453,7 @@ export function mountTrajectory() {
       const group = ensureGroup(idx);
       if (group.lastNumber !== idx + 1 + turnOffset) {
         group.lastNumber = idx + 1 + turnOffset;
-        group.numEl.textContent = `Turn ${group.lastNumber}`;
+        group.numEl.textContent = t`Turn ${group.lastNumber}`;
       }
       const headerText = formatTurnHeaderMeta(summary);
       if (headerText !== group.lastHeaderMeta) {

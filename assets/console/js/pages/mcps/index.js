@@ -3,6 +3,7 @@
 
 import { api, encodeSegment } from "../../core/api.js";
 import { el } from "../../core/dom.js";
+import { counted, t } from "../../core/i18n.js";
 import { statusChip, dot } from "../../components/badge.js";
 import { confirmButton } from "../../components/confirm.js";
 import { SAVED, entityForm, entityHash, entityPage } from "../../components/entity-page.js";
@@ -24,11 +25,11 @@ export const mcpHash = (name) => entityHash("mcps", name);
 const TRANSPORTS = [
   { value: "http", label: "HTTP" },
   { value: "sse", label: "SSE" },
-  { value: "stdio", label: "Command" },
+  { value: "stdio", label: t("Command") },
 ];
 const SECTIONS = ["headers", "env"];
-const BUSY_WITH_EDITS = "Save or revert your changes first.";
-const CHECK_HINT = "Uses the values in this form; nothing is saved.";
+const BUSY_WITH_EDITS = t("Save or revert your changes first.");
+const CHECK_HINT = t("Uses the values in this form; nothing is saved.");
 // A message for the next render of a server's panel: what a move to Secrets did, or what a rename changed.
 const flashes = new Map();
 
@@ -50,8 +51,8 @@ export function directKeys(views) {
 
 function secretsChip(views) {
   const { sensitive, allSecret } = directKeys(views);
-  if (sensitive.length) return statusChip({ tone: "warning", label: "Plain values" });
-  if (allSecret) return statusChip({ tone: "positive", label: "Secrets" });
+  if (sensitive.length) return statusChip({ tone: "warning", label: t("Plain values") });
+  if (allSecret) return statusChip({ tone: "positive", label: t("Secrets") });
   return null;
 }
 
@@ -65,9 +66,9 @@ function target(server) {
 export function checkResult(result) {
   if (!result.ok) {
     return el("div", { class: "probe-box check-result", role: "status" },
-      el("div", { class: "probe-head" }, dot("negative"), "Check failed",
+      el("div", { class: "probe-head" }, dot("negative"), t("Check failed"),
         el("span", { class: "chip" }, result.transport || "")),
-      el("p", { class: "error check-error" }, result.error || "The server did not answer."));
+      el("p", { class: "error check-error" }, result.error || t("The server did not answer.")));
   }
   const tools = result.tools || [];
   const count = Number(result.tool_count) || 0;
@@ -75,14 +76,14 @@ export function checkResult(result) {
     ? [result.server_info.name, result.server_info.version].filter(Boolean).join(" ")
     : "";
   return el("div", { class: "probe-box check-result", role: "status" },
-    el("div", { class: "probe-head" }, dot("positive"), "Connected",
-      el("span", { class: "muted small" }, `${count} ${count === 1 ? "tool" : "tools"}`)),
+    el("div", { class: "probe-head" }, dot("positive"), t("Connected"),
+      el("span", { class: "muted small" }, counted(count, "tool"))),
     info || result.protocol_version
-      ? el("p", { class: "hint mono" }, [info, result.protocol_version ? `protocol ${result.protocol_version}` : ""].filter(Boolean).join(" · "))
+      ? el("p", { class: "hint mono" }, [info, result.protocol_version ? t`protocol ${result.protocol_version}` : ""].filter(Boolean).join(" · "))
       : null,
     tools.length
       ? el("details", { class: "raw-details" },
-        el("summary", { class: "small" }, count > tools.length ? `Show the first ${tools.length} tools` : `Show ${tools.length === 1 ? "the tool" : `all ${tools.length} tools`}`),
+        el("summary", { class: "small" }, count > tools.length ? t`Show the first ${tools.length} tools` : t`Show ${tools.length === 1 ? t("the tool") : t`all ${tools.length} tools`}`),
         el("div", { class: "chips chips-top" }, tools.map((tool) => el("span", { class: "chip" }, tool))))
       : null);
 }
@@ -99,20 +100,19 @@ export function movableKeys(config, name) {
 }
 
 function checkSection(runDraftCheck, result) {
-  const run = el("button", { class: "btn btn-sm", type: "button", onclick: runDraftCheck }, "Check");
-  const node = formSection({ title: "Connection check", actions: run, fields: [el("p", { class: "hint" }, CHECK_HINT), result] });
+  const run = el("button", { class: "btn btn-sm", type: "button", onclick: runDraftCheck }, t("Check"));
+  const node = formSection({ title: t("Connection check"), actions: run, fields: [el("p", { class: "hint" }, CHECK_HINT), result] });
   return { node, run };
 }
 
 function secretsExplanation(name, secrets, movable) {
   if (secrets.error) {
     return secrets.status === 503
-      ? `Secrets are not available on this server (${secrets.error}). Configure the secret store to move values.`
-      : `Could not list Secrets: ${secrets.error}`;
+      ? t`Secrets are not available on this server (${secrets.error}). Configure the secret store to move values.`
+      : t`Could not list Secrets: ${secrets.error}`;
   }
-  if (!movable.length) return "Every value is already a Secrets reference (or empty).";
-  return `Moves the ticked values into Secrets as mcp-${name}-<key> and keeps only secret: references in the `
-    + "configuration. Keys that look like credentials start ticked.";
+  if (!movable.length) return t("Every value is already a Secrets reference (or empty).");
+  return t`Moves the ticked values into Secrets as mcp-${name}-<key> and keeps only secret: references in the configuration. Keys that look like credentials start ticked.`;
 }
 
 /** Tick direct values (credential-like keys start ticked) and move them to Secrets. */
@@ -130,18 +130,18 @@ function secretsSection({ name, config, secrets, isDirty, refresh }) {
     return { section, key };
   });
   const move = confirmButton({
-    label: "Move selected to Secrets",
-    confirmLabel: "Confirm move",
+    label: t("Move selected to Secrets"),
+    confirmLabel: t("Confirm move"),
     className: "btn btn-sm",
     status,
     onConfirm: async () => {
       if (isDirty()) throw new Error(BUSY_WITH_EDITS);
       const keys = selection();
-      if (!keys.length) throw new Error("Tick at least one value to move.");
+      if (!keys.length) throw new Error(t("Tick at least one value to move."));
       const moved = (await api.moveMcpSecrets(name, keys))?.moved || [];
       flashes.set(name, moved.length
-        ? `Moved to Secrets: ${moved.map((item) => `${item.section ? `${item.section} ` : ""}${item.key} → ${item.secret}`).join(", ")}.`
-        : "No values were moved.");
+        ? t`Moved to Secrets: ${moved.map((item) => `${item.section ? `${item.section} ` : ""}${item.key} → ${item.secret}`).join(", ")}.`
+        : t("No values were moved."));
       await refresh();
     },
   });
@@ -155,7 +155,7 @@ function secretsSection({ name, config, secrets, isDirty, refresh }) {
   }
   syncMove();
   return formSection({
-    title: "Secrets",
+    title: t("Secrets"),
     actions: movable.length ? move : null,
     fields: [
       el("p", { class: "hint" }, secretsExplanation(name, secrets, movable)),
@@ -173,7 +173,7 @@ export function isMaskedValueError(error) {
   return Boolean(error && error.status === 422 && /masked value/i.test(error.message || ""));
 }
 
-const MASKED_ADVICE = "Type the hidden values again (or pick a Secrets reference) and retry.";
+const MASKED_ADVICE = t("Type the hidden values again (or pick a Secrets reference) and retry.");
 
 /**
  * Editable controls for one server definition; `read()` returns the body for `PUT /admin/mcps/{name}` or throws.
@@ -183,27 +183,27 @@ const MASKED_ADVICE = "Type the hidden values again (or pick a Secrets reference
 export function mcpFields(server, secretNames) {
   let transport = server.type || "stdio";
   const url = textInput(server.url || "", { "aria-label": "URL", placeholder: "https://example.com/mcp" });
-  const headers = kvEditor({ valueKinds: true, value: server.headers || {}, secretNames, secretKeyHint: CREDENTIAL_KEYS.headers, keyLabel: "Header", addLabel: "Add header", prefixes: true });
-  const command = textInput(server.command || "", { "aria-label": "Command", placeholder: "npx" });
-  const args = listEditor({ value: server.args || [], itemLabel: "Argument", placeholder: "--flag", addLabel: "Add argument", emptyText: "No arguments." });
-  const env = kvEditor({ valueKinds: true, value: server.env || {}, secretNames, secretKeyHint: CREDENTIAL_KEYS.env, keyLabel: "Variable", addLabel: "Add variable" });
+  const headers = kvEditor({ valueKinds: true, value: server.headers || {}, secretNames, secretKeyHint: CREDENTIAL_KEYS.headers, keyLabel: t("Header"), addLabel: t("Add header"), prefixes: true });
+  const command = textInput(server.command || "", { "aria-label": t("Command"), placeholder: "npx" });
+  const args = listEditor({ value: server.args || [], itemLabel: t("Argument"), placeholder: "--flag", addLabel: t("Add argument"), emptyText: t("No arguments.") });
+  const env = kvEditor({ valueKinds: true, value: server.env || {}, secretNames, secretKeyHint: CREDENTIAL_KEYS.env, keyLabel: t("Variable"), addLabel: t("Add variable") });
   const headersAlert = el("div", { class: "value-alert" });
   const envAlert = el("div", { class: "value-alert" });
   const remote = propertyRows([
     { label: "URL", control: url },
-    { label: "Headers", control: [headers.node, headersAlert] },
+    { label: t("Headers"), control: [headers.node, headersAlert] },
   ]);
   const local = propertyRows([
-    { label: "Command", control: command },
-    { label: "Arguments", control: args.node },
-    { label: "Environment", control: [env.node, envAlert] },
+    { label: t("Command"), control: command },
+    { label: t("Arguments"), control: args.node },
+    { label: t("Environment"), control: [env.node, envAlert] },
   ]);
   const sync = () => {
     local.hidden = transport !== "stdio";
     remote.hidden = transport === "stdio";
   };
   const type = segmentedControl({
-    label: "Connect by", options: TRANSPORTS, value: transport, size: "sm",
+    label: t("Connect by"), options: TRANSPORTS, value: transport, size: "sm",
     onChange(next) {
       transport = next;
       sync();
@@ -216,15 +216,15 @@ export function mcpFields(server, secretNames) {
     envAlert.replaceChildren();
   };
   return {
-    groups: [propertyRows([{ label: "Connect by", control: type }]), remote, local],
+    groups: [propertyRows([{ label: t("Connect by"), control: type }]), remote, local],
     read() {
       if (transport === "stdio") {
         const commandText = command.value.trim();
-        if (!commandText) throw new Error("Command is required.");
+        if (!commandText) throw new Error(t("Command is required."));
         return { type: "stdio", command: commandText, args: args.read(), env: env.read() };
       }
       const urlText = url.value.trim();
-      if (!urlText) throw new Error("URL is required.");
+      if (!urlText) throw new Error(t("URL is required."));
       return { type: transport, url: urlText, headers: headers.read() };
     },
     showValueAlert(error) {
@@ -250,8 +250,8 @@ async function loadSecrets() {
 function renameMessage(result, name) {
   const aliases = result?.updated_aliases || [];
   return aliases.length
-    ? `Renamed to ${name}. Updated ${aliases.length === 1 ? "alias" : "aliases"}: ${aliases.join(", ")}.`
-    : `Renamed to ${name}. No alias referred to it.`;
+    ? t`Renamed to ${name}. Updated ${aliases.length === 1 ? "alias" : "aliases"}: ${aliases.join(", ")}.`
+    : t`Renamed to ${name}. No alias referred to it.`;
 }
 
 /** The editor panel of one server (or a new one). `tags` is the loaded tag list of the kind (loadTagsByName). */
@@ -294,7 +294,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
         }
       } catch (error) {
         if (!renamed) throw error;
-        const failure = new Error(`${renameMessage(renamed, current)} Saving the other changes failed: ${error.message}`);
+        const failure = new Error(t`${renameMessage(renamed, current)} Saving the other changes failed: ${error.message}`);
         failure.status = error.status;
         failure.cause = error;
         throw failure;
@@ -328,7 +328,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     const label = sourceView?.label || sourceLabel(source);
     const sourceId = sourceView?.source_id || source?.id;
     sourceLine.replaceChildren(...(label ? [
-      "Installed from source ",
+      t("Installed from source "),
       sourceId ? el("a", { href: `#/sources/${encodeSegment(sourceId)}` }, label) : label,
     ] : []));
     installedFrom = installedFromSection({ view: sourceView, source, secrets });
@@ -362,7 +362,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     const savedName = current;
     checking = true;
     check.run.disabled = true;
-    check.run.textContent = "Checking…";
+    check.run.textContent = t("Checking…");
     resultSlot.replaceChildren();
     headerStatus.redraw();
     try {
@@ -382,7 +382,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     } finally {
       checking = false;
       check.run.disabled = false;
-      check.run.textContent = "Check";
+      check.run.textContent = t("Check");
       headerStatus.redraw();
     }
   }
@@ -396,17 +396,17 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
     getStatus, isChecking: busy, onCheck: runDraftCheck, onRedraw: tools.redraw,
   });
   const secretDetails = isNew ? null : el("details", { class: "sub-section" },
-    el("summary", { class: "sub-title" }, "Secrets"),
+    el("summary", { class: "sub-title" }, t("Secrets")),
     secretsSection({ name, config, secrets, isDirty: () => isDirty(), refresh }));
   const editorForm = entityForm({
     name: isNew ? null : name,
     renamable: true,
-    namePlaceholder: "e.g. github",
+    namePlaceholder: t("e.g. github"),
     // A new entry tracks its fields by events: its body is unreadable until Command or URL is filled.
     isChanged: isNew ? null : () => readBody() !== savedBody || installedFrom?.isChanged?.() || current !== name,
     header: { badge: headerStatus.node, tags: tagList, status: sourceLine },
     menuItems: isNew ? [] : [{
-      label: "Move values to Secrets…",
+      label: t("Move values to Secrets…"),
       onSelect() {
         secretDetails.open = true;
         secretDetails.scrollIntoView?.({ block: "nearest" });
@@ -420,7 +420,7 @@ function editor({ main, context, name, isNew, server, secrets, tags, getSourcesD
       check.node,
       secretDetails,
       installedFromSlot,
-      isNew ? null : usageSection(config, "mcps", name, { singular: "server" }),
+      isNew ? null : usageSection(config, "mcps", name, { singular: t("server") }),
     ],
     back: "#/mcps",
     refresh,
@@ -450,13 +450,13 @@ export async function renderMcps(main, context) {
   });
   return entityPage(main, context, {
     route: "mcps",
-    title: "MCPs",
-    subtitle: "MCP servers whose tools aliases can attach to a run.",
-    newLabel: "New MCP server",
-    singular: "MCP server",
+    title: t("MCPs"),
+    subtitle: t("MCP servers whose tools aliases can attach to a run."),
+    newLabel: t("New MCP server"),
+    singular: t("MCP server"),
     items: config.mcps || {},
-    listLabel: "MCP servers list",
-    emptyText: "No MCP servers yet.",
+    listLabel: t("MCP servers list"),
+    emptyText: t("No MCP servers yet."),
     tagKind: "mcp",
     tagsByName: tags.byName,
     defaults: { type: "stdio" },

@@ -1,8 +1,11 @@
 // Alias property rows, shared fields and mode-specific controls.
 
 import { el } from "../../core/dom.js";
+import { placementChoices } from "../../core/api.js";
+import { t } from "../../core/i18n.js";
 import { effortStepsFor } from "../../core/model-catalog.js";
 import { checkbox, segmentedControl, selectInput, textInput } from "../../components/form.js";
+import { childMcpNote, mcpOptions } from "../../components/child-mcps.js";
 import { descriptionField, itemList, pickerButton, propertyRows } from "../../components/settings-parts.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { childHomeFolderLoader } from "../../components/place-folder-loader.js";
@@ -40,7 +43,7 @@ function segments(label, initial, options) {
     const available = entries.some((entry) => entry.value === value);
     node.replaceChildren(segmentedControl({
       label, size: "sm", value,
-      options: available ? entries : [...entries, { value, label: `${value} (not offered)` }],
+      options: available ? entries : [...entries, { value, label: t`${value} (not offered)` }],
       onChange: (next) => { value = next; change(node); },
     }));
   };
@@ -49,7 +52,7 @@ function segments(label, initial, options) {
 }
 
 function workingDirectoryPicker(input, place) {
-  if (!place.startsWith("child:")) return pathPicker(input, { directories: true, where: "on this machine" });
+  if (!place.startsWith("child:")) return pathPicker(input, { directories: true });
   const name = place.slice("child:".length);
   const where = `on ${name} (child)`;
   return pathPicker(input, {
@@ -92,69 +95,70 @@ export function aliasForm(value, { config = {}, children = [], catalog = null, m
   const model = register(COMPOSE, "model", composeModelField(compose.model, catalog,
     () => { effort.update(effortOptions(composeSteps()), ""); showForm(current); }));
   const flatModel = register(FLAT, "model", flatModelField(value, config, catalog, isNew, updateFlatThinking));
-  const namedPlace = picker(COMPOSE, "named_place", "Named place", compose.place ?? places[0]?.value ?? "", places);
-  const place = picker(FLAT, "place", "Place", value.place || "local", choices(["local", "isolated", ...children.map(({ name }) => `child:${name}`)]),
+  const namedPlace = picker(COMPOSE, "named_place", t("Named place"), compose.place ?? places[0]?.value ?? "", places);
+  const place = picker(FLAT, "place", t("Place"), value.place || "local", choices([...placementChoices(["local", "isolated"]), ...(children ?? []).map(({ name }) => `child:${name}`)]),
     (next) => {
       const updated = workingDirectoryPicker(cwd.input, next);
       folder.replaceWith(updated);
       folder = updated;
     });
-  const cwd = text(FLAT, "cwd", "Working directory", value.cwd, { placeholder: "Working directory" });
+  const cwd = text(FLAT, "cwd", t("Working directory"), value.cwd, { placeholder: t("Working directory") });
   let folder = workingDirectoryPicker(cwd.input, place.read());
-  const toolset = picker(COMPOSE, "toolset", "Toolset", compose.toolset ?? "", [{ value: "", label: "None" }, ...choices(toolsets)],
+  const toolset = picker(COMPOSE, "toolset", t("Toolset"), compose.toolset ?? "", [{ value: "", label: t("None") }, ...choices(toolsets)],
     () => { composeApproval.update(approvals(selectedToolset()?.approval)); updateUses(); });
 
-  const effortOptions = (steps) => [{ value: "", label: "Default" }, ...steps.map((value) => ({ value, label: effortLabel(value) }))];
+  const effortOptions = (steps) => [{ value: "", label: t("Default") }, ...steps.map((value) => ({ value, label: effortLabel(value) }))];
   const composeSteps = () => effortStepsFor(catalog, model.read());
   function updateFlatThinking() {
     reasoning.update(effortOptions(flatModel.steps()));
     showForm(current);
   }
-  const effort = segments("Thinking", compose.effort ?? "", effortOptions(composeSteps()));
-  const reasoning = segments("Thinking", value.reasoning_effort || "", effortOptions(flatModel.steps()));
+  const effort = segments(t("Thinking"), compose.effort ?? "", effortOptions(composeSteps()));
+  const reasoning = segments(t("Thinking"), value.reasoning_effort || "", effortOptions(flatModel.steps()));
   const composeEffort = register(COMPOSE, "effort", effort);
   const flatEffort = register(FLAT, "reasoning_effort", { ...reasoning, read: () => reasoning.read() || null });
 
   const presets = presetChoices(catalog).slice(1).map((option) => ({ ...option, label: APPROVAL_NAMES[option.value] ?? option.label }));
   const approvals = (inherited) => {
     const id = inherited || catalog?.default_preset;
-    const label = APPROVAL_NAMES[id] ?? presets.find(({ value }) => value === id)?.label ?? id ?? "server default";
-    return [{ value: "", label: `Default · ${label}` }, ...presets];
+    const label = APPROVAL_NAMES[id] ?? presets.find(({ value }) => value === id)?.label ?? id ?? t("server default");
+    return [{ value: "", label: t`Default · ${label}` }, ...presets];
   };
-  const composeApproval = segments("Approval", compose.approval ?? "", approvals(selectedToolset()?.approval));
+  const composeApproval = segments(t("Approval"), compose.approval ?? "", approvals(selectedToolset()?.approval));
   let preserveNullApproval = compose.approval === null;
   composeApproval.node.addEventListener("change", () => { preserveNullApproval = false; });
   const composePreset = register(COMPOSE, "compose_approval", { ...composeApproval, read: () => composeApproval.read() || null });
-  const flatApproval = segments("Approval", value.approval_preset ?? "", approvals());
+  const flatApproval = segments(t("Approval"), value.approval_preset ?? "", approvals());
   const flatPreset = register(FLAT, "approval_preset", { ...flatApproval, read: () => flatApproval.read() || undefined });
 
   const references = ALIAS_REFERENCES.map(({ key, kind, ...list }) => {
     const entries = referenceEntries(config, key);
-    return register(FLAT, key, itemList({ ...list, items: [...new Set(value[key] ?? [])],
-      options: Object.entries(entries).map(([value, entry]) => ({
-        value, label: value, description: entry?.description, tag: tags?.[kind]?.[value]?.[0],
-      })),
+    const options = Object.entries(entries).map(([value, entry]) => ({
+      value, label: value, description: entry?.description, tag: tags?.[kind]?.[value]?.[0],
     }));
+    const extra = key === "mcps"
+      ? { options: mcpOptions(options, children), describe: (reference) => childMcpNote(reference, children) } : { options };
+    return register(FLAT, key, itemList({ ...list, ...extra, items: [...new Set(value[key] ?? [])] }));
   });
-  const skillsMode = register(FLAT, "skills_mode", segments("Skills mode", value.skills_mode || "index",
+  const skillsMode = register(FLAT, "skills_mode", segments(t("Skills mode"), value.skills_mode || "index",
     SKILLS_MODES.map((value) => ({ value, label: SKILLS_MODE_SHORT_LABELS[value] }))));
   const preview = el("div", {});
-  const updateUses = () => preview.replaceChildren(aliasUses({ toolset: selectedToolset(), config, mcpStatus }));
+  const updateUses = () => preview.replaceChildren(aliasUses({ toolset: selectedToolset(), config, mcpStatus, children }));
   updateUses();
-  const ownLists = el("section", { class: "sub-section" }, el("h3", { class: "sub-title" }, "What it can use"),
+  const ownLists = el("section", { class: "sub-section" }, el("h3", { class: "sub-title" }, t("What it can use")),
     references.map(({ node }) => node));
 
-  const timeout = text(BOTH, "timeout_seconds", "Time limit (seconds)", value.timeout_seconds, { number: true });
-  const fixed = text(BOTH, "fixed_conversation_key", "Fixed conversation", value.fixed_conversation_key);
-  const surface = select("surface", "Surface", value.surface || "read", catalog?.surfaces || []);
-  const approvalMode = select("approval", "Approval mode", value.approval || "auto", catalog?.approval_modes || []);
-  const override = toggle("allow_cwd_override", "Allow callers to choose the folder");
+  const timeout = text(BOTH, "timeout_seconds", t("Time limit (seconds)"), value.timeout_seconds, { number: true });
+  const fixed = text(BOTH, "fixed_conversation_key", t("Fixed conversation"), value.fixed_conversation_key);
+  const surface = select("surface", t("Surface"), value.surface || "read", catalog?.surfaces || []);
+  const approvalMode = select("approval", t("Approval mode"), value.approval || "auto", catalog?.approval_modes || []);
+  const override = toggle("allow_cwd_override", t("Allow callers to choose the folder"));
   const roots = register(FLAT, "cwd_allowed_roots", pathListEditor({
-    value: value.cwd_allowed_roots, itemLabel: "Allowed root", placeholder: "/path/to/workspace",
-    addLabel: "Add root", emptyText: "No roots.",
+    value: value.cwd_allowed_roots, itemLabel: t("Allowed root"), placeholder: "/path/to/workspace",
+    addLabel: t("Add root"), emptyText: t("No roots."),
   }));
-  const bare = toggle("bare", "Bare mode");
-  const formSwitch = segmentedControl({ label: "Tools from", options: ALIAS_FORMS, value: current, size: "sm",
+  const bare = toggle("bare", t("Bare mode"));
+  const formSwitch = segmentedControl({ label: t("Tools from"), options: ALIAS_FORMS, value: current, size: "sm",
     onChange: (mode) => { current = mode; showForm(mode); change(formSwitch); } });
 
   const rows = [];
@@ -164,23 +168,23 @@ export function aliasForm(value, { config = {}, children = [], catalog = null, m
     return node;
   };
   const thinkingRows = [
-    row("Thinking", composeEffort, effort.node, () => composeSteps().length > 0 || !!effort.read()),
-    row("Thinking", flatEffort, reasoning.node, () => flatModel.steps().length > 0 || !!reasoning.read()),
+    row(t("Thinking"), composeEffort, effort.node, () => composeSteps().length > 0 || !!effort.read()),
+    row(t("Thinking"), flatEffort, reasoning.node, () => flatModel.steps().length > 0 || !!reasoning.read()),
   ];
   const sections = [
-    propertyRows([{ label: "Tools from", control: formSwitch }]),
-    row("Model", model), row("Model", flatModel),
+    propertyRows([{ label: t("Tools from"), control: formSwitch }]),
+    row(t("Model"), model), row(t("Model"), flatModel),
     ...thinkingRows,
-    row("Runs on", namedPlace),
-    row("Runs on", place, el("div", { class: "inline-row" }, place.node, folder)),
-    row("Approval", composePreset), row("Approval", flatPreset),
-    row("Toolset", toolset),
+    row(t("Runs on"), namedPlace),
+    row(t("Runs on"), place, el("div", { class: "inline-row" }, place.node, folder)),
+    row(t("Approval"), composePreset), row(t("Approval"), flatPreset),
+    row(t("Toolset"), toolset),
     preview, ownLists,
-    el("details", { class: "sub-section" }, el("summary", { class: "sub-title" }, "Advanced"),
+    el("details", { class: "sub-section" }, el("summary", { class: "sub-title" }, t("Advanced")),
       el("div", { class: "details-body" },
-        row("Time limit (seconds)", timeout), row("Fixed conversation", fixed), row("Surface", surface),
-        row("Approval mode", approvalMode), row("Allow callers to choose the folder", override),
-        row("Allowed roots", roots), row("Bare mode", bare), row("Skills mode", skillsMode))),
+        row(t("Time limit (seconds)"), timeout), row(t("Fixed conversation"), fixed), row(t("Surface"), surface),
+        row(t("Approval mode"), approvalMode), row(t("Allow callers to choose the folder"), override),
+        row(t("Allowed roots"), roots), row(t("Bare mode"), bare), row(t("Skills mode"), skillsMode))),
   ];
 
   function showForm(mode) {

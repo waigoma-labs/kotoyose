@@ -270,6 +270,20 @@ test("Other takes any id, and nothing is saved until one is typed", async (t) =>
   assert.equal(rowSelects(node)[0].all("option").length, 4, "every connection again");
 });
 
+test("a model with effort steps offers them, and the choice is saved with the model", async (t) => {
+  const catalog = { ...CATALOG, models: CATALOG.models.map((item) => item.model === "claude-haiku-5-5" ? { ...item, efforts: ["low", "high"] } : item) };
+  const { node, bodies } = await mount(t, { catalog, data: settings({ connections: CONNECTIONS, candidates: [{ connection: "claude-local", model: "claude-haiku-5-5", effort: "low" }] }) });
+  const [effort] = labelled(node, "select", "Effort");
+  assert.match(node.textContent, /Haiku 5\.5 Low · /);
+  assert.deepEqual(effort.all("option").map((item) => item.textContent), ["Default effort", "Low", "High"]);
+  await type(effort, "high");
+  assert.deepEqual(bodies.at(-1).candidates, [{ connection: "claude-local", model: "claude-haiku-5-5", effort: "high" }]);
+  await pick(node, 0, "small");
+  await flush();
+  assert.equal(effort.hidden, true, "this model has no steps");
+  assert.deepEqual(bodies.at(-1).candidates, [{ connection: "nvidia-key", model: "small" }]);
+});
+
 test("connections missing from the model list are explained once per reason", () => {
   const node = leftOutDetails([
     connection("claude-local", true), connection("codex", false, "driver"),

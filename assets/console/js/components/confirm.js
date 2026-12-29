@@ -3,6 +3,7 @@
 // a panel with unsaved edits).
 
 import { el } from "../core/dom.js";
+import { t } from "../core/i18n.js";
 
 /**
  * @param {object} options
@@ -19,7 +20,7 @@ import { el } from "../core/dom.js";
  * @returns {HTMLButtonElement}
  */
 export function confirmButton({
-  label, confirmLabel = `Confirm ${String(label).toLowerCase()}`, onConfirm, status = null, onStatus = null,
+  label, confirmLabel = t`Confirm ${String(label).toLowerCase()}`, onConfirm, status = null, onStatus = null,
   after = null, setBusy = () => {}, className = "btn btn-quiet-danger",
 }) {
   let armed = false;
@@ -71,7 +72,7 @@ let openDialog = null;
  * @param {"danger"|"primary"} [options.tone] "danger" (default) focuses cancel; "primary" focuses confirm and confirms on Enter
  * @returns {Promise<boolean>}
  */
-export function confirmDialog({ title, message = null, confirmLabel = "Confirm", cancelLabel = "Cancel", tone = "danger" }) {
+export function confirmDialog({ title, message = null, confirmLabel = t("Confirm"), cancelLabel = t("Cancel"), tone = "danger" }) {
   if (openDialog) return openDialog.answer;
   const previous = document.activeElement || null;
   let resolveAnswer;

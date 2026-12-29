@@ -1,16 +1,17 @@
 // Models, Toolsets and Places: DOM-free data for their forms. The server owns the rules (names, reasons, what a
 // place can browse); this module only reads the catalog and shapes the PUT bodies from the values the form holds.
 
+import { t } from "../../core/i18n.js";
 import { sortNames } from "../../core/tag-view.js";
 
 export const TEAM_COMPONENTS = Object.freeze([
-  ["models", "Team models"], ["toolsets", "Team toolsets"], ["places", "Team places"],
+  ["models", t("Team models")], ["toolsets", t("Team toolsets")], ["places", t("Team places")],
 ]);
 
 /** Where a place's machine is. Isolation is a host choice; a child place is always local to its Child. */
 export const ISOLATION_CHOICES = Object.freeze([
-  Object.freeze({ value: "local", label: "local (this host)" }),
-  Object.freeze({ value: "isolated", label: "isolated (sandboxed on this host)" }),
+  Object.freeze({ value: "local", label: t("local (this host)") }),
+  Object.freeze({ value: "isolated", label: t("isolated (sandboxed on this host)") }),
 ]);
 
 /** Trimmed text, or null when empty (the API stores absent optional text as null). */
@@ -35,14 +36,14 @@ export function isChildMachine(on) {
 /** Machine choices: the host, then every enrolled Child (`/admin/children`). */
 export function machineChoices(children = []) {
   return [
-    { value: "host", label: "Host (this machine)" },
-    ...children.map((child) => ({ value: `child:${child.name}`, label: `Child · ${child.name}` })),
+    { value: "host", label: t("Host (this machine)") },
+    ...children.map((child) => ({ value: `child:${child.name}`, label: t`Child · ${child.name}` })),
   ];
 }
 
 /** Heading of a machine's places in the list, in the words of the Machine choices. */
 export function machineHeading(place) {
-  return isChildMachine(place.on) ? `Child · ${place.on.slice("child:".length)}` : "Host";
+  return isChildMachine(place.on) ? t`Child · ${place.on.slice("child:".length)}` : t("Host");
 }
 
 /** The places as the list shows them: the host's first, then each Child's by its name. */
@@ -72,8 +73,6 @@ export function modelBody(form) {
   };
 }
 
-const DEFAULT_CHILD_TIMEOUT_MINUTES = 60;
-
 function parseOptionalNumber(raw) {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   const text = String(raw ?? "").trim();
@@ -93,10 +92,10 @@ function backgroundBody(form) {
   const autoWake = parseOptionalNumber(form.auto_wake);
   const timeoutMinutes = parseOptionalNumber(form.timeout_minutes);
   if (autoWake === null && timeoutMinutes === null) return null;
-  // A blank auto_wake is left out, so the toolset inherits the default in Settings.
+  // A blank field is left out, so the toolset inherits the default in Settings.
   return {
     ...(autoWake !== null ? { auto_wake: autoWake } : {}),
-    timeout_minutes: timeoutMinutes ?? DEFAULT_CHILD_TIMEOUT_MINUTES,
+    ...(timeoutMinutes !== null ? { timeout_minutes: timeoutMinutes } : {}),
   };
 }
 
@@ -134,17 +133,17 @@ export function placeBody(form) {
  */
 export function presetChoices(catalog) {
   return [
-    { value: "", label: `Default (${catalog?.default_preset ?? "the server's default"})` },
+    { value: "", label: t`Default (${catalog?.default_preset ?? t("the server's default")})` },
     ...(catalog?.presets || []).map((preset) => ({ value: preset.id, label: preset.label })),
   ];
 }
 
 /** Where a folder button's folders are, for its name ("Browse server paths for …", "Browse folders on win for …"). */
 export function machineBrowsePhrase(on) {
-  return isChildMachine(on) ? `folders on ${String(on).slice("child:".length)}` : "server paths";
+  return isChildMachine(on) ? t`folders on ${String(on).slice("child:".length)}` : t("server paths");
 }
 
 /** Heading of a place's folder picker: the machine its folders are on ("host" or "child:<name>"). */
 export function machineFolderTitle(on) {
-  return isChildMachine(on) ? `Folders on ${String(on).slice("child:".length)}` : "Folders on this machine";
+  return isChildMachine(on) ? t`Folders on ${String(on).slice("child:".length)}` : t("Folders on this machine");
 }

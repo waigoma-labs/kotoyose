@@ -1,13 +1,14 @@
 // Pure rules of the conversation memo (no DOM): the kinds and their order, the sections of the list, the count shown
 // for it, and which tool calls of a turn mean the memo may have changed.
 
+import { t } from "../../core/i18n.js";
 import { isEntryActive, normalizeToolEvent } from "./tool-event.js";
 
 /** The kinds in the order their sections are shown. */
 export const MEMO_KINDS = Object.freeze([
-  Object.freeze({ id: "decision", label: "Decision", heading: "Waiting for you" }),
-  Object.freeze({ id: "todo", label: "To do", heading: "To do" }),
-  Object.freeze({ id: "note", label: "Note", heading: "Good to know" }),
+  Object.freeze({ id: "decision", label: t("Decision"), heading: t("Waiting for you") }),
+  Object.freeze({ id: "todo", label: t("To do"), heading: t("To do") }),
+  Object.freeze({ id: "note", label: t("Note"), heading: t("Good to know") }),
 ]);
 export const DEFAULT_MEMO_KIND = "todo";
 export const MEMO_TEXT_MAX = 500;
@@ -30,7 +31,7 @@ export function memoSections(items) {
 
 /** The side pane's summary of the memo; no tone, since an open item is not an alert. */
 export function memoSummary(open) {
-  return open > 0 ? { parts: [{ text: `${open} open`, tone: "" }], count: open } : null;
+  return open > 0 ? { parts: [{ text: t`${open} open`, tone: "" }], count: open } : null;
 }
 
 // The memo tools as each driver names them: bare, Claude's `mcp__kotoyose__x`, ACP's `x (kotoyose MCP Server)`.

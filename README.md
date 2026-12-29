@@ -46,7 +46,9 @@ https://github.com/user-attachments/assets/b4ac6b46-d748-4781-8412-662f4cb34210
 
 ## クイックスタート
 
-Linux x64 のマシンと、そこに入った AI CLI (Claude Code、Codex など) が 1 つ以上必要です。Windows の PC は、後から Child としてつなげます。
+AI CLI (Claude Code、Codex など) が 1 つ以上入った、Linux x64 か Windows 11 x64 のマシンが必要です。ほかの PC は、後から Child としてつなげます。
+
+**Linux**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/get.sh | bash
@@ -54,7 +56,13 @@ curl -fsSL https://raw.githubusercontent.com/waigoma-labs/kotoyose/main/scripts/
 
 終わると、画面の URL、ユーザー名、パスワードが出ます。開くと案内が始まり、CLI のログイン、フォルダ、通知を順に選んで、最初の会話まで進めます。設定ファイルを書く必要はありません。
 
-`sudo` は使わず、自分のホームの下だけに入れます。会話は SQLite のファイルに残ります。PostgreSQL を使いたいときは、あとから設定画面で切り替えられます。
+`sudo` は使わず、自分のホームの下だけに入れます。
+
+**Windows**
+
+[最新の Release](https://github.com/waigoma-labs/kotoyose/releases/latest) から `Kotoyose-Setup-<版>.exe` を取得して開き、`Run Kotoyose on this PC (Host)` を選びます。管理者権限は要りません。終わると画面が開き、同じ案内が始まります。既定では、この PC からだけ開けます。
+
+会話は SQLite のファイルに残ります。PostgreSQL を使いたいときは、あとから設定画面で切り替えられます。
 
 Child の追加、Windows のデスクトップアプリ、手動での導入、ソースからのビルドは [利用ガイド](docs/usage-guide.md) にあります。
 

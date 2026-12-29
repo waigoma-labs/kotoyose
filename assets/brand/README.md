@@ -8,10 +8,10 @@ A mirrored K and a K drawn back to back (言寄せ, "bringing close"), held by a
 | `kotoyose-mark-light.svg` | The regular mark on light backgrounds |
 | `../console/brand/kotoyose.svg` | The small mark (16–32 px): favicons; follows the viewer's light or dark scheme |
 
-The Console and the Child draw the small mark from `assets/console/js/components/brand-mark.js`, and the Child's tray from `child-app/src/mark.rs`.
+The Console and the Child draw the small mark from `assets/console/js/components/brand-mark.js`, and the tray icons from `crates/kotoyose-tray/src/mark.rs`.
 
 Colours: K `#1fe5c4`, mirrored K `#f5f7fa`, dot `#a97bff` on dark; `#00a88e`, `#1f2633`, `#7c3aed` on light.
-In the Child's tray the dot shows the connection state instead.
+In the tray (the Host on Windows, and the Child) the dot shows the connection state instead.
 
 A README can switch the two regular files:
 

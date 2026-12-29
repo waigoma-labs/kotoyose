@@ -3,6 +3,8 @@
 // The app accepts a fixed set of messages with fixed fields and rejects anything else, so the builders below produce
 // exactly those shapes (see desktop-app/src/ipc.rs).
 
+import { t } from "./i18n.js";
+
 const MAX_COUNT = 1_000_000;
 const MAX_KEY_BYTES = 512;
 const MAX_TAG_BYTES = 128;
@@ -19,10 +21,10 @@ export const NOTIFY_KINDS = Object.freeze(["approval", "question", "completed", 
  * in a screen share.
  */
 export const NOTIFY_TITLES = Object.freeze({
-  approval: "Approval needed",
-  question: "The agent has a question",
-  completed: "Reply ready",
-  failed: "Turn failed",
+  approval: t("Approval needed"),
+  question: t("The agent has a question"),
+  completed: t("Reply ready"),
+  failed: t("Turn failed"),
 });
 
 function desktopWindow() {

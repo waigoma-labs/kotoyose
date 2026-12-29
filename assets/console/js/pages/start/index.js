@@ -5,9 +5,11 @@ import { api } from "../../core/api.js";
 import { writeClipboard } from "../../core/clipboard.js";
 import { connectionPoller } from "../../core/connection-poll.js";
 import { el } from "../../core/dom.js";
+import { newFolderPath } from "../../core/folder-path.js";
+import { t } from "../../core/i18n.js";
 import { statusChip } from "../../components/badge.js";
 import { textInput } from "../../components/form.js";
-import { pageHeader } from "../../components/page.js";
+import { narrowPage, pageHeader } from "../../components/page.js";
 import { pathPicker } from "../../components/path-picker.js";
 import { connectionAuthBadge, connectionHash } from "../../components/provider-connections.js";
 import { providerName } from "../../components/provider-names.js";
@@ -16,7 +18,9 @@ import { preferredModel, savePreferredModel } from "../chat/helpers.js";
 import { pushSettingsSection } from "../chat/push-settings.js";
 import { NEW_CONNECTION } from "../providers/helpers.js";
 import { connectionLogin } from "../providers/login-ui.js";
-import { HOST_PLACE, connectionFor, currentStep, firstModel, placeFor, setNextSteps, skipGuide, toolRows } from "./model.js";
+import { HOST_PLACE, connectionFor, currentStep, firstModel, isFresh, placeFor, setGuideGoing, setNextSteps, skipGuide, toolRows } from "./model.js";
+
+const INSTALL_POLL_MS = 2000;
 
 /** One step; `setDone` turns its number into a check mark. Without a number it is optional. */
 function step(number, title, help, body) {
@@ -34,19 +38,19 @@ function step(number, title, help, body) {
     setDone(done) {
       node.classList.toggle("is-done", done);
       mark.textContent = done ? "✓" : String(number);
-      state.textContent = done ? " (done)" : "";
+      state.textContent = done ? t(" (done)") : "";
     },
   };
 }
 
-/** How to add a tool that is missing: the vendor's own command, to run in a terminal. */
+/** The command that Install runs, for those who would rather run it in a terminal. */
 function installHelp(product, command) {
   const status = el("span", { class: "hint", role: "status" });
-  const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": `Copy the install command of ${product}`, onclick: async () => {
-    status.textContent = await writeClipboard(command) ? "Copied" : "Could not copy. Select the command instead.";
-  } }, "Copy");
+  const copy = el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Copy the install command of ${product}`, onclick: async () => {
+    status.textContent = await writeClipboard(command) ? t("Copied") : t("Could not copy. Select the command instead.");
+  } }, t("Copy"));
   return el("details", { class: "raw-details" },
-    el("summary", {}, "How to install"),
+    el("summary", {}, t("Install command")),
     el("div", { class: "start-install" }, el("code", { class: "mono small" }, command), copy, status));
 }
 
@@ -55,49 +59,99 @@ function toolsStep(ctx) {
   const missing = el("div", { class: "start-tools" });
   const missingLabel = el("summary", {});
   const others = el("details", { class: "raw-details start-others" }, missingLabel,
-    el("p", { class: "hint" }, "Run the command in a terminal on the machine where Kotoyose runs, then press Check again."), missing);
+    el("p", { class: "hint" }, t("Install runs the vendor's official installer on the machine where Kotoyose runs.")), missing);
   const again = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
     again.disabled = true;
     error.textContent = "";
     try {
-      ctx.tools = (await api.setup()).tools;
-      await ctx.reload();
+      await look();
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
       again.disabled = false;
     }
-  } }, "Check again");
+  } }, t("Check again"));
   const error = errorLine();
   const logins = new Map();
-  const view = step(1, "Choose your AI tools",
-    "Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have.", [
-      list, others, error,
-      el("div", { class: "start-tools-foot" },
-        el("p", { class: "hint" }, "No subscription? ",
-          el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, "Use an API key or a local model"), "."), again),
-    ]);
-  let shown = "";
+  /** Tools being signed in for the first time; the Host saves the connection once that works. */
+  const drafts = new Map();
+  let timer = null;
+  let stopped = false;
 
-  async function use(provider, button) {
+  /** Look at this machine again, and keep looking while something is being installed. */
+  async function look() {
+    const { tools } = await api.setup();
+    if (stopped) return;
+    ctx.tools = tools;
+    await ctx.reload();
+    watchInstalls();
+  }
+
+  function watchInstalls() {
+    clearTimeout(timer);
+    if (stopped || !Object.values(ctx.tools).some((tool) => tool.installing)) return;
+    timer = setTimeout(() => look().catch((failure) => {
+      error.textContent = failure.message;
+      watchInstalls();
+    }), INSTALL_POLL_MS);
+    timer?.unref?.();
+  }
+
+  async function install(provider, button) {
     button.disabled = true;
     error.textContent = "";
     try {
-      const { name, body } = connectionFor(provider, ctx.connections.map(({ id }) => id));
-      await api.putConnection(name, body);
-      setNextSteps("show");
-      await ctx.savePlace(null);
-      await ctx.reload();
+      await api.installTool(provider);
+      await look();
     } catch (failure) {
       error.textContent = failure.message;
       button.disabled = false;
     }
   }
 
-  function row({ provider, installed, install, connection, ready }) {
+  const view = step(1, t("Choose your AI tools"),
+    t("Kotoyose runs the AI command line tools of this machine, with the subscriptions you already have."), [
+      list, others, error,
+      el("div", { class: "start-tools-foot" },
+        el("p", { class: "hint" }, t("No subscription? "),
+          el("a", { href: connectionHash(NEW_CONNECTION, "openai_compat") }, t("Use an API key or a local model")), t(".")), again),
+    ]);
+  let shown = "";
+
+  function use(provider) {
+    error.textContent = "";
+    drafts.get(provider)?.login.teardown();
+    const { name, body } = connectionFor(provider, ctx.connections.map(({ id }) => id));
+    const draft = { active: false, attempt: (drafts.get(provider)?.attempt ?? 0) + 1 };
+    draft.login = connectionLogin({ id: name, kind: "subscription", ...body }, async () => {
+      try {
+        setNextSteps("show");
+        await ctx.savePlace(null);
+        await ctx.reload();
+      } catch (failure) {
+        error.textContent = failure.message;
+      }
+    }, {
+      draft: body,
+      onActive(active) {
+        draft.active = active;
+        ctx.redraw();
+      },
+    });
+    drafts.set(provider, draft);
+    ctx.redraw();
+    return draft.login.begin();
+  }
+
+  function row({ provider, installed, install: command, installing, installError, connection, ready }) {
     const { product, vendor } = providerName(provider);
     const checking = connection?.state?.checking === true;
-    let login = null;
+    const draft = connection ? null : drafts.get(provider);
+    if (connection) {
+      drafts.get(provider)?.login.teardown();
+      drafts.delete(provider);
+    }
+    let login = draft?.login ?? null;
     if (connection && !ready && !checking) {
       // The same sign-in panel stays through redraws: it may be waiting for a code.
       login = logins.get(connection.id) ?? connectionLogin(connection, ctx.reload);
@@ -107,14 +161,20 @@ function toolsStep(ctx) {
       logins.get(connection.id)?.teardown();
       logins.delete(connection.id);
     }
-    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", "aria-label": `Use ${product}` }, "Use");
-    useButton.addEventListener("click", () => use(provider, useButton));
+    const useButton = el("button", { class: "btn btn-sm btn-primary", type: "button", disabled: draft?.active, "aria-label": t`Use ${product}` }, t("Use"));
+    useButton.addEventListener("click", () => use(provider));
+    const installButton = el("button", { class: "btn btn-sm", type: "button", "aria-label": t`Install ${product}` }, t("Install"));
+    installButton.addEventListener("click", () => install(provider, installButton));
     return el("div", { class: "start-tool", "data-focus-key": provider },
       el("div", { class: "start-tool-head" },
         el("span", { class: "start-tool-name" }, product, vendor ? el("span", { class: "small muted" }, ` ${vendor}`) : null),
-        connection ? statusChip(ready ? { tone: "positive", label: "Ready" } : connectionAuthBadge(connection))
-          : installed ? useButton : el("span", { class: "small muted" }, "Not installed")),
-      !connection && !installed && install ? installHelp(product, install) : null,
+        connection ? statusChip(ready ? { tone: "positive", label: t("Ready") } : connectionAuthBadge(connection))
+          : installed ? useButton
+            : installing ? statusChip({ tone: "ring-positive", label: t("Installing…") })
+              : el("span", { class: "start-tool-side" }, el("span", { class: "small muted" }, t("Not installed")), command ? installButton : null)),
+      installError ? [el("p", { class: "error small", role: "alert" }, t`${product} was not installed.`),
+        el("pre", { class: "mono small start-output" }, installError)] : null,
+      !connection && !installed && !installing && command ? installHelp(product, command) : null,
       login?.node);
   }
 
@@ -122,8 +182,9 @@ function toolsStep(ctx) {
     ...view,
     draw() {
       const rows = toolRows(ctx.tools, ctx.connections);
-      const signature = JSON.stringify(rows.map(({ provider, installed, connection, ready }) =>
-        [provider, installed, connection?.id, connection?.state?.auth, connection?.state?.checking, ready]));
+      const signature = JSON.stringify(rows.map(({ provider, installed, installing, installError, connection, ready }) =>
+        [provider, installed, installing, installError, connection?.id, connection?.state?.auth, connection?.state?.checking, ready,
+          connection ? null : [drafts.get(provider)?.attempt, drafts.get(provider)?.active]]));
       view.setDone(ctx.canChat());
       if (signature === shown) return;
       shown = signature;
@@ -133,18 +194,24 @@ function toolsStep(ctx) {
       list.hidden = !found.length;
       missing.replaceChildren(...absent.map(row));
       others.hidden = !absent.length;
-      missingLabel.textContent = found.length ? `Not installed (${absent.length})` : "No AI tool was found on this machine. Install one of these";
-      if (!found.length) others.open = true;
+      missingLabel.textContent = found.length ? t`Not installed (${absent.length})` : t("No AI tool was found on this machine. Install one of these");
+      if (!found.length || absent.some((item) => item.installing || item.installError)) others.open = true;
     },
-    teardown: () => { for (const login of logins.values()) login.teardown(); },
+    watchInstalls,
+    teardown: () => {
+      stopped = true;
+      clearTimeout(timer);
+      for (const login of logins.values()) login.teardown();
+      for (const { login } of drafts.values()) login.teardown();
+    },
   };
 }
 
 function folderStep(ctx) {
   const input = textInput(ctx.places[HOST_PLACE]?.cwd ?? "", {
-    required: true, placeholder: `${ctx.home ?? "/home/me"}/projects`, "aria-label": "Folder",
+    required: true, placeholder: newFolderPath(ctx.home ?? "/home/me", "projects"), "aria-label": t("Folder"),
   });
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Save");
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, t("Save"));
   const status = errorLine();
   const form = el("form", { class: "start-folder", onsubmit: async (event) => {
     event.preventDefault();
@@ -162,8 +229,8 @@ function folderStep(ctx) {
       save.disabled = false;
     }
   } }, pathPicker(input, { directories: true }), save);
-  const view = step(2, "Choose a folder to work in",
-    "Agents start here and may read and change what is inside. You can add more folders later under Places.", [form, status]);
+  const view = step(2, t("Choose a folder to work in"),
+    t("Agents start here and may read and change what is inside. You can add more folders later under Places."), [form, status]);
   view.setDone(Boolean(ctx.places[HOST_PLACE]?.cwd));
   return view;
 }
@@ -171,11 +238,13 @@ function folderStep(ctx) {
 export async function renderStart(main, { config, isCurrent = () => true }) {
   const body = el("ol", { class: "start-steps" });
   const wait = loadingState();
-  main.append(
+  const page = narrowPage();
+  main.append(page);
+  page.append(
     pageHeader({
-      title: "Get started",
-      subtitle: "A few choices, then your first chat. Everything here can be changed later.",
-      actions: el("a", { class: "btn", href: "#/dashboard", onclick: () => skipGuide() }, "Skip"),
+      title: t("Get started"),
+      subtitle: t("A few choices, then your first chat. Everything here can be changed later."),
+      actions: el("a", { class: "btn", href: "#/dashboard", onclick: () => skipGuide() }, t("Skip")),
     }), wait);
 
   const ctx = { tools: {}, home: null, connections: [], places: { ...config.places } };
@@ -183,10 +252,11 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
     const [setup, listed] = await Promise.all([api.setup(), api.connections({ cached: true })]);
     Object.assign(ctx, { tools: setup.tools, home: setup.home, connections: listed.connections ?? [] });
   } catch (error) {
-    if (isCurrent()) wait.replaceWith(errorState(`Could not look at this machine: ${error.message}`));
+    if (isCurrent()) wait.replaceWith(errorState(t`Could not look at this machine: ${error.message}`));
     return undefined;
   }
   if (!isCurrent() || !main.isConnected) return undefined;
+  if (isFresh(config)) setGuideGoing(true);
 
   ctx.canChat = () => toolRows(ctx.tools, ctx.connections).some((row) => row.ready)
     || ctx.connections.some((conn) => conn.kind !== "subscription");
@@ -207,25 +277,26 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   };
   const chat = el("a", { class: "btn btn-primary", href: "#/chat", onclick: async (event) => {
     event.preventDefault();
+    if (ctx.canChat()) setGuideGoing(false);
     setNextSteps("show");
     await suggestModel().catch(() => {});
     location.hash = "#/chat";
-  } }, "Start a chat");
+  } }, t("Start a chat"));
   const chatHint = el("p", { class: "hint", role: "status" });
   const tools = toolsStep(ctx);
   const push = pushSettingsSection();
   const numbered = [
     tools, folderStep(ctx),
-    step(3, "Start your first chat", "Ask for something in your folder. The model can be changed under the message box.",
+    step(3, t("Start your first chat"), t("Ask for something in your folder. The model can be changed under the message box."),
       el("div", { class: "start-chat" }, chat, chatHint)),
   ];
-  const optional = push && step(null, "Get notified on this device",
-    "Optional, and can wait. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away.", push);
+  const optional = push && step(null, t("Get notified on this device"),
+    t("Optional, and can wait. Open Kotoyose on your phone and turn this on there too: approvals and replies reach you when you are away."), push);
 
   const draw = () => {
     tools.draw();
     const ready = ctx.canChat();
-    chatHint.textContent = ready ? "" : "Choose a tool and log in first.";
+    chatHint.textContent = ready ? "" : t("Choose a tool and log in first.");
     chat.classList.toggle("is-waiting", !ready);
     // One step stands out at a time, so the eye goes to what is left.
     const current = currentStep(numbered.map((item) => item.isDone()));
@@ -247,6 +318,7 @@ export async function renderStart(main, { config, isCurrent = () => true }) {
   wait.replaceWith(body);
   body.append(...[...numbered, optional].filter(Boolean).map(({ node }) => node));
   draw();
+  tools.watchInstalls();
   poller.watch(ctx.connections);
   return () => {
     poller.teardown();

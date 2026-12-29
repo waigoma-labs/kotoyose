@@ -2,34 +2,35 @@
 
 import { encodeSegment } from "../../core/api.js";
 import { count } from "../../core/format.js";
+import { t } from "../../core/i18n.js";
 
 export const NEW_CLIENT = "__new__";
 export const CLIENT_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export const PLACE_LABELS = [
-  ["local", "This computer"],
-  ["isolated", "This computer, in a sandbox"],
+  ["local", t("This computer")],
+  ["isolated", t("This computer, in a sandbox")],
 ];
 export const SURFACE_OPTIONS = [
-  ["read", "Read files"],
-  ["write", "Read and edit files"],
-  ["full", "Everything, with no limits"],
+  ["read", t("Read files")],
+  ["write", t("Read and edit files")],
+  ["full", t("Everything, with no limits")],
 ];
 
 export function clientHash(name) {
   return `#/settings/apps/clients/${encodeSegment(name)}`;
 }
 
-const CAN = { read: "Read", write: "Read and edit", full: "Everything" };
+const CAN = { read: t("Read"), write: t("Read and edit"), full: t("Everything") };
 
 /** What an app may use, in a line: "All models · Read · 1 folder". */
 export function clientSummary(client) {
   const models = client.aliases || [];
   const folders = (client.workspace_roots || []).length;
   return [
-    models.includes("*") ? "All models" : models.length ? `${count(models.length)} model${models.length === 1 ? "" : "s"}` : "No models",
-    folders === 0 ? "Chat only"
-      : `${CAN[client.max_surface] ?? CAN.full} · ${count(folders)} folder${folders === 1 ? "" : "s"}`,
+    models.includes("*") ? t("All models") : models.length ? t`${count(models.length)} model${models.length === 1 ? "" : "s"}` : t("No models"),
+    folders === 0 ? t("Chat only")
+      : t`${CAN[client.max_surface] ?? CAN.full} · ${count(folders)} folder${folders === 1 ? "" : "s"}`,
   ].join(" · ");
 }
 

@@ -46,6 +46,48 @@ test("an answer given in this tab wins over the Host's last answer about the sam
   assert.equal(rowState(null, mark, { record: { turnId: "t-0", status: "completed" } }).meta.tone, "warning", "a newer turn waits");
 });
 
+test("a chat stopped by a usage limit is blue while it goes on by itself, and yellow when it asks", () => {
+  const marks = createConversationMarks();
+  const at = new Date(Date.now() + 3_600_000).toISOString();
+  marks.update({
+    items: [unread("both", 4, "failed"), waits("w", "approval")],
+    limits: {
+      auto: { state: "waiting", resume_at: at, resets_at: at }, checking: { state: "checking" },
+      ask: { state: "ask", resets_at: at }, both: { state: "waiting", resume_at: at, resets_at: at },
+      w: { state: "waiting", resume_at: at, resets_at: at },
+    },
+  });
+  const of = (key, status = null) => rowState(status, marks.get(key));
+  assert.equal(of("auto").meta.tone, "scheduled");
+  assert.match(of("auto").meta.label, /^Usage limit reached\. This chat continues by itself at /);
+  assert.equal(of("auto").running, false);
+  assert.equal(of("checking").meta.tone, "scheduled");
+  assert.equal(of("ask").meta.tone, "warning");
+  assert.equal(of("both").meta.tone, "scheduled", "over the failure the limit itself caused");
+  assert.equal(of("auto", "failed").meta.tone, "scheduled", "also over the tab's own record of it");
+  assert.equal(of("auto", "running").meta.tone, "ring-positive", "it went on");
+  assert.deepEqual(look(of("w")), ["warning", "Awaiting approval"]);
+  marks.settle("both", 4);
+  assert.equal(of("both").meta.tone, "scheduled", "reading the failure keeps the plan");
+});
+
+test("the open chat's own news about its limit changes the mark at once", () => {
+  const marks = createConversationMarks();
+  let changes = 0;
+  marks.onChange(() => { changes += 1; });
+  marks.setLimit("a", null);
+  assert.equal(changes, 0);
+  marks.setLimit("a", { state: "waiting", resume_at: null, resets_at: null });
+  assert.equal(rowState(null, marks.get("a")).meta.tone, "scheduled");
+  marks.setLimit("a", null);
+  assert.equal(marks.get("a"), null);
+  assert.equal(changes, 2);
+  marks.update({ items: [unread("u", 5)] });
+  marks.setLimit("u", { state: "ask" });
+  marks.setLimit("u", null);
+  assert.equal(marks.get("u").unread, 5, "the unread reply stays");
+});
+
 test("a confirmed read drops the dot at once and a late older answer cannot bring it back", () => {
   const marks = createConversationMarks();
   let changes = 0;

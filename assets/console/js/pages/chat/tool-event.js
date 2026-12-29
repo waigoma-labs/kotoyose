@@ -3,6 +3,7 @@
 
 import { TURN_STATUS } from "./turn-status.js";
 import { loadedComponentCatalog } from "../../core/api.js";
+import { counted, t } from "../../core/i18n.js";
 import { findModel, modelLabel } from "../../components/model-label.js";
 
 export const SUMMARY_MAX_CHARS = 120;
@@ -35,13 +36,13 @@ export function warningMessage(raw) {
 
 /** The count after an Activity or group heading that holds warnings: " · 1 warning", " · 2 warnings". */
 export function warningCountLabel(count) {
-  return count === 1 ? " · 1 warning" : ` · ${count} warnings`;
+  return count === 1 ? t(" · 1 warning") : t` · ${count} warnings`;
 }
 
 /** One line for a warning: whitespace collapsed and capped. The full text stays in the Trajectory inspector. */
 export function warningLine(message) {
   const trimmed = String(message || "").trim().replace(/\s+/g, " ");
-  if (!trimmed) return "Warning";
+  if (!trimmed) return t("Warning");
   return trimmed.length > 120 ? `${trimmed.slice(0, 119)}…` : trimmed;
 }
 
@@ -85,26 +86,31 @@ const NAME_TO_TOOL_KIND = Object.freeze({
 
 /** Human-readable labels for raw driver item types and fallback tool kinds (policy as data). */
 export const TOOL_NAME_LABELS = Object.freeze({
-  commandexecution: "Command",
-  filechange: "Edit",
-  mcptoolcall: "MCP tool",
-  websearch: "Web search",
-  dynamictoolcall: "Tool",
-  apply_patch: "Edit",
-  execute: "Command",
-  read: "Read",
-  edit: "Edit",
-  write: "Write",
-  search: "Search",
-  fetch: "Fetch",
-  think: "Think",
-  subagent_progress: "Subagent",
+  commandexecution: t("Command"),
+  filechange: t("Edit"),
+  mcptoolcall: t("MCP tool"),
+  websearch: t("Web search"),
+  dynamictoolcall: t("Tool"),
+  apply_patch: t("Edit"),
+  execute: t("Command"),
+  read: t("Read"),
+  edit: t("Edit"),
+  write: t("Write"),
+  search: t("Search"),
+  fetch: t("Fetch"),
+  think: t("Think"),
+  subagent_progress: t("Subagent"),
 });
 
 const STATUS_LABELS = Object.freeze({
-  in_progress: "running",
-  succeeded: "completed",
-  stopped: "stopped",
+  in_progress: t("running"),
+  succeeded: t("completed"),
+  stopped: t("stopped"),
+  completed: t("completed"),
+  failed: t("failed"),
+  running: t("running"),
+  pending: t("pending"),
+  cancelled: t("cancelled"),
 });
 
 /** Ordered data table mapping input fields to structured collapsed header descriptors. */
@@ -571,38 +577,33 @@ export function formatToolLabel(entry) {
     if (mapped) return mapped;
     return rawKind;
   }
-  if (entry?.title) return clampSingleLine(stripShellWrapper(entry.title), 24) || "Tool";
-  return "step";
+  if (entry?.title) return clampSingleLine(stripShellWrapper(entry.title), 24) || t("Tool");
+  return t("step");
 }
 
 /** Build a one-line activity summary for a turn (e.g. "4 steps · Read, Bash, Edit, Bash"). */
 export function formatActivitySummary(entries) {
   const list = Array.isArray(entries) ? entries : [];
-  if (!list.length) return "Activity";
+  if (!list.length) return t("Activity");
 
   const active = list.filter(isEntryActive).length;
   const failed = list.filter(isEntryFailed).length;
   const stopped = list.filter(isEntryStopped).length;
-  const stepLabel = `${list.length} ${list.length === 1 ? "step" : "steps"}`;
+  const stepLabel = counted(list.length, "step");
 
   if (active > 0) {
-    return `Activity · ${active} running (${list.length} total)`;
+    return t`Activity · ${active} running (${list.length} total)`;
   }
 
   const names = list.map(formatToolLabel);
   const shown = names.length > ACTIVITY_SUMMARY_MAX_TOOLS
-    ? `${names.slice(0, ACTIVITY_SUMMARY_MAX_TOOLS).join(", ")}, +${names.length - ACTIVITY_SUMMARY_MAX_TOOLS} more`
+    ? t`${names.slice(0, ACTIVITY_SUMMARY_MAX_TOOLS).join(", ")}, +${names.length - ACTIVITY_SUMMARY_MAX_TOOLS} more`
     : names.join(", ");
 
   const parts = [stepLabel, shown];
-  if (failed > 0) parts.push(`${failed} failed`);
-  if (stopped > 0) parts.push(`${stopped} stopped`);
+  if (failed > 0) parts.push(t`${failed} failed`);
+  if (stopped > 0) parts.push(t`${stopped} stopped`);
   return parts.join(" · ");
-}
-
-/** Plural-aware count label ("1 command", "3 commands"). */
-function countLabel(count, noun) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 /**
@@ -611,7 +612,7 @@ function countLabel(count, noun) {
  */
 export function formatToolGroupSummary(entries) {
   const list = Array.isArray(entries) ? entries : [];
-  if (!list.length) return "Activity";
+  if (!list.length) return t("Activity");
   const commands = list.filter((entry) => resolveToolKind(entry) === "execute").length;
   const others = list.length - commands;
   const active = list.filter(isEntryActive).length;
@@ -619,13 +620,13 @@ export function formatToolGroupSummary(entries) {
   const stopped = list.filter(isEntryStopped).length;
 
   const parts = [];
-  if (commands) parts.push(`${active ? "running" : "ran"} ${countLabel(commands, "command")}`);
-  if (others) parts.push(`${active ? "running" : "used"} ${countLabel(others, "tool")}`);
+  if (commands) parts.push(active ? t`running ${counted(commands, "command")}` : t`ran ${counted(commands, "command")}`);
+  if (others) parts.push(active ? t`running ${counted(others, "tool")}` : t`used ${counted(others, "tool")}`);
   const head = parts.join(", ");
   const label = head.charAt(0).toUpperCase() + head.slice(1);
   const tail = [];
-  if (failed > 0) tail.push(`${failed} failed`);
-  if (stopped > 0) tail.push(`${stopped} stopped`);
+  if (failed > 0) tail.push(t`${failed} failed`);
+  if (stopped > 0) tail.push(t`${stopped} stopped`);
   return [label, ...tail].join(" · ");
 }
 
@@ -635,7 +636,7 @@ export function formatToolGroupSummary(entries) {
  */
 export function formatStepGroupSummary({ thinking = 0, entries = [] } = {}) {
   const tools = Array.isArray(entries) && entries.length ? formatToolGroupSummary(entries) : "";
-  if (!thinking) return tools || "Activity";
-  if (!tools) return "Thought";
-  return `Thought, ${tools.charAt(0).toLowerCase()}${tools.slice(1)}`;
+  if (!thinking) return tools || t("Activity");
+  if (!tools) return t("Thought");
+  return t`Thought, ${tools.charAt(0).toLowerCase()}${tools.slice(1)}`;
 }
